@@ -734,7 +734,9 @@ function UpdateDrawer({ lead, onClose, onSaved }) {
     const hist = Array.isArray(lead.callHistory) ? lead.callHistory : [];
     return hist.some(h => cz.findOutcome(h.outcome)?.behavior === "interested" || (h.outcome || "").toLowerCase() === "interested");
   })();
-  const OUTCOME_OPTIONS = cz.activeOutcomes()
+  // "Converted" is how an agent records a closed deal (status is automatic) —
+  // always offered, even if the company's saved outcome list predates it.
+  const OUTCOME_OPTIONS = [...cz.activeOutcomes(), ...(cz.activeOutcomes().some(o => o.key === "Converted") ? [] : [{ key: "Converted", label: "Converted" }])]
     .filter(o => !(alreadyInterested && o.behavior === "interested"));
   const outcomeObj = cz.findOutcome(outcome);
   const followUpRule = outcomeObj ? outcomeObj.followUp : "optional";
@@ -745,6 +747,7 @@ function UpdateDrawer({ lead, onClose, onSaved }) {
 
   const handleSave = async () => {
     if (remarkRequired && !remark.trim()) return setError("Remark is required.");
+    if (outcome === "Converted" && !window.confirm(`Mark ${lead.name || "this lead"} as Converted (deal closed)?\nA finance invoice is created for it.`)) return;
     if (!isNI && outcomeObj && followUpRule === "required" && !followUpDate) {
       return setError(`Pick a follow-up date for "${outcomeObj.label}".`);
     }

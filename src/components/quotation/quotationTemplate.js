@@ -781,7 +781,7 @@ export function sampleQuotation(settings = {}) {
   const form = { lineItems, discountType: "none", discountValue: 0, gstPercent: st.defaultGstPercent ?? 18 };
   const t = computeTotals(form);
   return {
-    ...form, source: "created", number: `${st.numberPrefix || "SKY"}/${new Date().getFullYear()}/0001`, createdAt: new Date().toISOString(),
+    ...form, source: "created", number: `${st.numberPrefix || "SDS"}/${new Date().getFullYear()}/0001`, createdAt: new Date().toISOString(),
     validUntil: (st.validityDays ?? 15) > 0 ? new Date(Date.now() + (st.validityDays ?? 15) * 86400000).toISOString() : null,
     title: "Proposal for Social Media and Website", coverSubtitle: "Digital growth package", coverPage: !!st.coverPageDefault, showTotals: true,
     currency: st.currency || "INR", handledBy: "Sales executive",

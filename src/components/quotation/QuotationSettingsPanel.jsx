@@ -54,7 +54,7 @@ function draftFrom(st = {}) {
     signatoryName: st.signatoryName || "", signatoryTitle: st.signatoryTitle || "",
     columns: Object.fromEntries(t.columns.map((c) => [c.key, { show: c.show, label: c.label === c.defaultLabel ? "" : c.label }])),
     sections: t.sections.map((s) => ({ key: s.key, show: s.show, label: s.label === s.defaultLabel ? "" : s.label })),
-    numberPrefix: st.numberPrefix || "SKY", currency: st.currency || "INR",
+    numberPrefix: st.numberPrefix || "SDS", currency: st.currency || "INR",
     defaultGstPercent: st.defaultGstPercent ?? 18, validityDays: st.validityDays ?? 15,
     defaultTerms: st.defaultTerms || "", defaultPaymentTerms: st.defaultPaymentTerms || "", defaultServiceInfo: st.defaultServiceInfo || "",
     catalog: (st.catalog || []).map((c) => ({ name: c.name, details: c.details || "", unitPrice: c.unitPrice || 0, billing: c.billing || "one_time", module: c.module || "", category: c.category || "", note: c.note || "" })),
@@ -428,7 +428,7 @@ export default function QuotationSettingsPanel({ api, settings, onSaved, onClose
               <div><label className={lbl}>Valid for (days)</label>
                 <input type="number" min={0} max={365} className={inp} value={d.validityDays} onChange={(e) => set("validityDays", Math.min(365, Math.max(0, Number(e.target.value) || 0)))} /></div>
             </div>
-            <p className={sub}>Numbers look like {String(d.numberPrefix || "SKY")}/{new Date().getFullYear()}/0001 and restart each year. A new prefix applies to new quotations only. Valid for 0 days = no validity date.</p>
+            <p className={sub}>Numbers look like {String(d.numberPrefix || "SDS")}/{new Date().getFullYear()}/0001 and restart each year. A new prefix applies to new quotations only. Valid for 0 days = no validity date.</p>
             <div><label className={lbl}>Default terms and conditions</label>
               <textarea rows={5} className={inp} value={d.defaultTerms} maxLength={10000} onChange={(e) => set("defaultTerms", e.target.value)} placeholder={"1. Prices are valid until the date shown.\n2. Changes after sign-off are quoted separately."} /></div>
             <div><label className={lbl}>Default payment terms</label>

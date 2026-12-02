@@ -71,10 +71,53 @@ export default function QuotationsPage() {
     const by = (st) => list.filter((q) => q.status === st);
     return {
       total: list.length, unlinked: list.filter((q) => !q.lead).length, accepted: by("accepted").length,
-      quoted: valueOf(list), acceptedValue: valueOf(by("accepted")), sent: by("sent").length, sentValue: valueOf(by("sent")),
+      // Rejected quotations aren't money on the table — leave them out of "Quoted".
+      quoted: valueOf(list.filter((q) => q.status !== "rejected")), acceptedValue: valueOf(by("accepted")), sent: by("sent").length, sentValue: valueOf(by("sent")),
       drafts: by("draft").length,
     };
   }, [allItems]);
+
+  // ── Quick status change from the list ──
+  const [busyId, setBusyId] = useState(null);
+  const patch = async (q, body, done) => {
+    setBusyId(q._id);
+    try {
+      const r = await api.put(`/quotations/${q._id}`, body);
+      const upd = r.data?.quotation;
+      // Update the row straight away, then reload so totals / lead names are exact.
+      if (upd) setItems((list) => (list || []).map((x) => (x._id === q._id ? { ...x, ...upd, lead: upd.lead || null, leadInfo: body.leadId === undefined ? x.leadInfo : x.leadInfo } : x)));
+      showToast(done);
+      refresh();
+    } catch (e) { showToast(e?.response?.data?.message || "Couldn't update the quotation.", "error"); }
+    finally { setBusyId(null); }
+  };
+  const setStatus = (q, status) => { if (status !== q.status) patch(q, { status }, `Quotation ${q.number} marked ${status}`); };
+
+  // ── Link / change / unlink the lead (works for uploaded PDFs too) ──
+  const [linkFor, setLinkFor] = useState(null);      // quotation being linked
+  const [linkQuery, setLinkQuery] = useState("");
+  const [linkResults, setLinkResults] = useState(null);
+  const openLink = (q) => {
+    setLinkFor(q);
+    const seed = q.clientPhone || q.clientEmail || q.clientCompany || q.clientName || "";
+    setLinkQuery(seed); setLinkResults(null);
+  };
+  useEffect(() => {
+    if (!linkFor) return;
+    const v = linkQuery.trim();
+    if (v.length < 3) { setLinkResults(null); return; }
+    const t = setTimeout(async () => {
+      try {
+        const r = await api.get("/quotations/match-lead", { params: { phone: v, email: v, name: v, company: v } });
+        setLinkResults(r.data?.leads || []);
+      } catch { setLinkResults([]); }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [linkQuery, linkFor]);
+  const doLink = async (lead) => {
+    const q = linkFor; setLinkFor(null);
+    await patch(q, { leadId: lead ? lead._id : null }, lead ? `Quotation ${q.number} linked to ${lead.name}` : `Quotation ${q.number} unlinked`);
+  };
 
   const remove = async (q) => {
     if (!window.confirm(`Delete quotation ${q.number}? Its number won't be reused.`)) return;
@@ -174,7 +217,7 @@ export default function QuotationsPage() {
             <tbody>
               {items.map((q) => (
                 <tr key={q._id} className={`border-t border-[#F0F2FA] dark:border-[#1E2130] hover:bg-[#FAFBFD] dark:hover:bg-[#161922] ${q.source !== "uploaded" ? "cursor-pointer" : ""}`}
-                    onClick={(e) => { if (q.source !== "uploaded" && !e.target.closest("button")) setEditor({ start: "edit", quotation: q }); }}>
+                    onClick={(e) => { if (q.source !== "uploaded" && !e.target.closest("button, select")) setEditor({ start: "edit", quotation: q }); }}>
                   <td className="px-4 py-2.5 whitespace-nowrap">
                     <div className="font-bold text-[#0F1117] dark:text-[#F0F2FA]">{q.number}</div>
                     <div className="text-[11px] text-[#8B92A9]">{fmtDay(q.createdAt)}{q.createdByName ? ` · ${q.createdByName}` : ""}{q.source === "uploaded" ? " · uploaded PDF" : ""}</div>
@@ -185,18 +228,23 @@ export default function QuotationsPage() {
                   </td>
                   <td className="px-4 py-2.5 whitespace-nowrap">
                     {q.leadInfo ? (
-                      <span className="inline-flex items-center gap-1 text-[12px] text-[#16A34A] font-medium"><Link2 className="w-3.5 h-3.5" />{q.leadInfo.name}</span>
-                    ) : q.source === "uploaded" ? (
-                      <span className="text-[12px] text-[#8B92A9]">Not linked</span>
+                      <button className="inline-flex items-center gap-1 text-[12px] text-[#16A34A] font-medium hover:underline" title="Change or remove the lead" onClick={() => openLink(q)}><Link2 className="w-3.5 h-3.5" />{q.leadInfo.name}</button>
+                    ) : q.lead ? (
+                      <button className="text-[12px] font-semibold text-[#D97706] hover:underline" onClick={() => openLink(q)} title="The linked lead no longer exists">Lead deleted — relink</button>
                     ) : (
-                      <button className="text-[12px] font-semibold text-[#D97706] hover:underline" onClick={() => setEditor({ start: "edit", quotation: q })} title="Open it — it matches the lead from the client details, or find it yourself">Not linked — link</button>
+                      <button className="text-[12px] font-semibold text-[#D97706] hover:underline" onClick={() => openLink(q)} title="Find the lead by phone, email, name or company">Not linked — link</button>
                     )}
                   </td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap font-semibold text-[#0F1117] dark:text-[#F0F2FA]">
                     {q.showTotals === false ? "Rate card" : q.source === "uploaded" && !q.grandTotal ? "—" : money(q.grandTotal, q.currency)}
                     {q.recurringSubtotal > 0 && <div className="text-[10.5px] font-normal text-[#8B92A9]">+ {money(q.recurringSubtotal, q.currency)} recurring</div>}
                   </td>
-                  <td className="px-4 py-2.5"><span className={`text-[11px] px-2 py-0.5 rounded-md font-semibold capitalize ${STATUS_STYLE[q.status] || STATUS_STYLE.draft}`}>{q.status}</span></td>
+                  <td className="px-4 py-2.5">
+                    <select value={q.status} disabled={busyId === q._id} onChange={(e) => setStatus(q, e.target.value)} title="Change status"
+                            className={`text-[11px] px-2 py-0.5 rounded-md font-semibold capitalize border-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 ${STATUS_STYLE[q.status] || STATUS_STYLE.draft}`}>
+                      {["draft", "sent", "accepted", "rejected"].map((st) => <option key={st} value={st}>{st}</option>)}
+                    </select>
+                  </td>
                   <td className="px-4 py-2.5 whitespace-nowrap text-right">
                     <button className="p-1.5 rounded-lg hover:bg-[#F0F2FA] dark:hover:bg-[#1E2130]" title={q.source === "uploaded" ? "Open file" : "Print / save as PDF"} onClick={() => printQuotation(q, null, { settings })}>
                       {q.source === "uploaded" ? <ExternalLink className="w-4 h-4 text-[#4B5168]" /> : <Printer className="w-4 h-4 text-[#4B5168]" />}
@@ -210,6 +258,35 @@ export default function QuotationsPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {linkFor && (
+        <div className="fixed inset-0 z-[1000] bg-black/40 flex items-start justify-center p-4 pt-[12vh]" onClick={() => setLinkFor(null)}>
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#1A1D27] border border-[#E4E7EF] dark:border-[#262A38] shadow-xl p-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 mb-1">
+              <Link2 className="w-4 h-4 text-[#2563EB]" />
+              <div className="font-bold text-[14px] text-[#0F1117] dark:text-[#F0F2FA] mr-auto">Link {linkFor.number} to a lead</div>
+              <button onClick={() => setLinkFor(null)} className="p-1 rounded hover:bg-[#F0F2FA] dark:hover:bg-[#1E2130]"><X className="w-4 h-4 text-[#8B92A9]" /></button>
+            </div>
+            <p className="text-[12px] text-[#8B92A9] mb-2">Search by phone, email, name or company.</p>
+            <input className={`${inp} w-full`} autoFocus value={linkQuery} onChange={(e) => setLinkQuery(e.target.value)} placeholder="Type at least 3 characters…" />
+            <div className="mt-2 max-h-72 overflow-y-auto">
+              {linkResults === null ? (
+                <div className="text-[12px] text-[#8B92A9] py-3 text-center">Type to search your leads.</div>
+              ) : linkResults.length === 0 ? (
+                <div className="text-[12px] text-[#8B92A9] py-3 text-center">No lead matches "{linkQuery}".</div>
+              ) : linkResults.map((l) => (
+                <button key={l._id} onClick={() => doLink(l)}
+                        className={`w-full text-left px-3 py-2 rounded-lg hover:bg-[#F8F9FC] dark:hover:bg-[#13161E] ${String(linkFor.lead) === String(l._id) ? "ring-1 ring-[#16A34A]" : ""}`}>
+                  <div className="text-[13px] font-semibold text-[#0F1117] dark:text-[#F0F2FA]">{l.name}{l.businessName ? <span className="font-normal text-[#8B92A9]"> · {l.businessName}</span> : null}</div>
+                  <div className="text-[11px] text-[#8B92A9]">{[l.phoneHint, l.email, l.status, `matched by ${l.match}`].filter(Boolean).join(" · ")}</div>
+                </button>
+              ))}
+            </div>
+            {linkFor.lead && (
+              <button className="mt-3 text-[12px] font-semibold text-[#DC2626] hover:underline" onClick={() => doLink(null)}>Remove the lead link</button>
+            )}
+          </div>
         </div>
       )}
       {toastEl}

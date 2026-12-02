@@ -771,7 +771,7 @@ function UpdateStatusModal({ lead, onClose, onSaved, onNotInterested, projects =
   const niStatus = _cfg.workflows?.notInterested?.finalStatus || "Not Interested";
   const niFlowOn = _cfg.workflows?.notInterested?.enabled !== false;
   const openStatus = (activeStatuses().find(x => x.category === "open") || { key: "In Progress" }).key;
-  const OUTCOMES = activeOutcomes();
+  const OUTCOMES = [...activeOutcomes(), ...(activeOutcomes().some(o => o.key === "Converted") ? [] : [{ key: "Converted", label: "Converted" }])];
   const TEMPS = activeTemperatures();
   const TEMP_ICONS = { Hot: Flame, Warm: CloudSun, Cold: Snowflake };
   const [status,       setStatus]       = useState(lead.status === niStatus ? openStatus : (lead.status || "New"));
@@ -804,6 +804,7 @@ function UpdateStatusModal({ lead, onClose, onSaved, onNotInterested, projects =
     const _oc = OUTCOMES.find(o => o.key === outcome);
     // "Not Interested" is picked as an OUTCOME now → run the NI workflow.
     if (_oc?.behavior === "notInterested" && niFlowOn) { onNotInterested(); return; }
+    if (outcome === "Converted" && !window.confirm(`Mark ${lead.name || "this lead"} as Converted (deal closed)?\nA finance invoice is created for it.`)) return;
     setLoading(true); setError("");
     try {
       // Status + quality are derived on the server from the outcome — not sent.

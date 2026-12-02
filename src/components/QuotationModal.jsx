@@ -29,7 +29,13 @@ const STATUS_STYLE = {
 
 const emptyItem = (description = "") => ({ description, details: "", module: "", priceLabel: "", chargeNote: "", quantity: 1, unitPrice: 0, billing: "one_time" });
 const tableRows = (t) => (t.rows || []).map((r) => (Array.isArray(r) ? r : r.cells || []));
-const toDateInput = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+// Local (India) calendar date — toISOString() is UTC, so before 05:30 IST it
+// gave YESTERDAY, and a saved "valid until" date showed one day early.
+const toDateInput = (d) => {
+  if (!d) return "";
+  const x = new Date(d); if (isNaN(x)) return "";
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+};
 const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return toDateInput(d); };
 
 // The lead's phone / email as the CRM already holds them in the browser
@@ -172,7 +178,8 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
   const [prefilling, setPrefilling] = useState(false);
   const [libOpen, setLibOpen]   = useState(false);     // service library panel
   const [libSearch, setLibSearch] = useState("");
-  const [upForm, setUpForm]   = useState({ title: "", amount: "", status: "sent", remark: "" });
+  const [upForm, setUpForm]   = useState({ title: "", amount: "", status: "sent", remark: "", number: "", hasNumber: "" });
+  const [upNoLead, setUpNoLead] = useState(false);   // upload: "this quotation has no lead yet"
   const [templates, setTemplates] = useState([]);          // content templates (Start from template)
   const [canEditTemplates, setCanEditTemplates] = useState(false);
   const [appliedTemplate, setAppliedTemplate] = useState(null);
@@ -466,7 +473,8 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
       customTables: (form.customTables || []).map((t) => ({ ...t, rows: t.rows.filter((r) => r.some((c) => String(c || "").trim())).map((cells) => ({ cells })) }))
         .filter((t) => String(t.title || "").trim() || t.rows.length),
       discountValue: Number(form.discountValue) || 0, gstPercent: Number(form.gstPercent) || 0,
-      validUntil: form.validUntil || null,
+      // End of the chosen India day, so "valid until 15 Dec" really covers 15 Dec.
+      validUntil: form.validUntil ? `${form.validUntil}T23:59:59+05:30` : null,
       leadId: leadIdOf(linkedLead) || null,
     };
   };
@@ -475,7 +483,8 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
     const body = cleanBody();
     if (!body.lineItems.length) return setErr("Add at least one item with a description to preview.");
     setErr("");
-    const existing = editId ? items.find((x) => x._id === editId) : null;
+    // Page mode has no local list — the quotation being edited came in as startQuotation.
+    const existing = editId ? (items.find((x) => x._id === editId) || (startQuotation?._id === editId ? startQuotation : null)) : null;
     printQuotation(draftQuotation(body, totals, {
       number: existing?.number || "Number assigned on save",
       createdAt: existing?.createdAt || new Date().toISOString(),
@@ -514,12 +523,19 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
       setForm(f); setPrefill(null);
       if (leadIdOf(linkedLead)) loadPrefill(f);
     }
-    setUpForm({ title: blankForm(lead, isSuperAdmin, settings || {}).title, amount: "", status: "sent", remark: "" });
+    setUpForm({ title: blankForm(lead, isSuperAdmin, settings || {}).title, amount: "", status: "sent", remark: "", number: "", hasNumber: "" });
+    setUpNoLead(false);
+    // Ask for the lead straight away: the lead-name search box is open from the start.
+    if (isPage && !leadIdOf(linkedLead)) { setLeadSearchOpen(true); setLeadSearch(""); setLeadResults(null); }
     setErr(""); setView("upload");
   };
   const submitUpload = async () => {
     if (!upFile) return setErr("Choose a PDF or image of the quotation.");
     if (upFile.size > 15 * 1024 * 1024) return setErr("The file is larger than 15 MB.");
+    if (isPage && !leadIdOf(linkedLead) && !upNoLead) return setErr("Which lead is this quotation for? Search the lead name and pick it (or tick \"No lead yet\").");
+    if (!upForm.hasNumber) return setErr("Is a quotation number already written on this quotation? Choose Yes or No.");
+    if (upForm.hasNumber === "yes" && !upForm.number.trim()) return setErr("Enter the quotation number written on the quotation.");
+    if (upForm.hasNumber === "yes" && upNumberProblem) return setErr(upNumberProblem);
     setSaving(true); setErr("");
     const fd = new FormData();
     fd.append("file", upFile);
@@ -530,6 +546,7 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
     fd.append("amount", String(Number(upForm.amount) || 0));
     fd.append("status", upForm.status);
     fd.append("remark", upForm.remark.trim());
+    if (upForm.hasNumber === "yes" && upForm.number.trim()) fd.append("number", upForm.number.trim());
     const handledBy = (lead.agent && lead.agent !== "Unassigned" ? lead.agent : "") || getUser()?.name || "";
     if (handledBy) fd.append("handledBy", handledBy);
     try {
@@ -549,6 +566,17 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
     catch (e) { toast(e?.response?.data?.message || "Couldn't delete the quotation.", "error"); }
   };
 
+  // The number already printed on an uploaded PDF (optional) — same rules as the server.
+  const numPrefix = String(settings?.numberPrefix || "SDS").toUpperCase();
+  const upNumberProblem = (() => {
+    const t = String(upForm.number || "").trim().toUpperCase().replace(/\s+/g, "");
+    if (!t) return "";
+    const m = /^([A-Z0-9-]{1,12})\/(\d{4})\/(\d{1,6})$/.exec(t);
+    if (!m) return `Use the standard format ${numPrefix}/YEAR/NUMBER, e.g. ${numPrefix}/${new Date().getFullYear()}/0009.`;
+    if (m[1] !== numPrefix) return `Quotation numbers start with ${numPrefix}/.`;
+    if (Number(m[3]) < 1) return "The number after the year must be 1 or more.";
+    return "";
+  })();
   const cur = form.currency || settings?.currency || "INR";
   const catalog = settings?.catalog || [];
   const title = view === "list" ? "Quotations" : view === "upload" ? "Upload quotation" : view === "settings" ? "Quotation template" : editId ? "Edit quotation" : "New quotation";
@@ -1216,7 +1244,86 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
             </>
           ) : view === "upload" ? (
             <div className="space-y-4">
-              {leadBar}
+              {isPage && (
+                <div className={`rounded-xl border p-3 ${linkedLead ? "border-[#BBF7D0] bg-[#F0FDF4] dark:border-[#14532D] dark:bg-[#052e1c]" : "border-[#C9D4EE] bg-[#F8FAFF] dark:border-[#2A3550] dark:bg-[#141A2A]"}`}>
+                  <div className="text-[12.5px] font-bold text-[#0F1117] dark:text-[#F0F2FA] mb-2">1. Which lead is this quotation for? <span className="text-[#DC2626]">*</span></div>
+                  {linkedLead ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link2 className="w-4 h-4 text-[#16A34A]" />
+                      <span className="text-[13px] text-[#0F1117] dark:text-[#F0F2FA]">Lead: <b>{linkedLead.name}</b>{linkedLead.businessName ? ` · ${linkedLead.businessName}` : ""}</span>
+                      <button className="ml-auto px-2.5 py-1 rounded-lg text-[12px] font-semibold text-[#2563EB] hover:bg-white/70 dark:hover:bg-black/20"
+                              onClick={() => { unlinkLead(); setLeadSearchOpen(true); setLeadSearch(""); setLeadResults(null); }}>Change lead</button>
+                    </div>
+                  ) : (
+                    <>
+                      <label className={lbl}>Lead name</label>
+                      <div className="relative">
+                        <Search className="w-4 h-4 text-[#8B92A9] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input className={`${inp} pl-8`} autoFocus disabled={upNoLead} value={leadSearch}
+                               onChange={(e) => { setLeadSearchOpen(true); setLeadSearch(e.target.value); setErr(""); }}
+                               placeholder="Type the lead's name (or company / phone / email)…" />
+                      </div>
+                      {!upNoLead && leadSearch.trim().length > 0 && leadSearch.trim().length < 3 && (
+                        <div className="text-[11px] text-[#8B92A9] mt-1">Type at least 3 letters.</div>
+                      )}
+                      {!upNoLead && leadResults && (
+                        <div className="mt-1.5 max-h-[220px] overflow-y-auto space-y-1">
+                          {leadResults.length === 0 ? (
+                            <div className="text-[12px] text-[#8B92A9] py-2">No lead found for "{leadSearch}".</div>
+                          ) : leadResults.map((m) => (
+                            <button key={m.id} onClick={() => linkLead(m)}
+                                    className="w-full text-left flex items-center gap-2 rounded-lg bg-white dark:bg-[#1A1D27] border border-[#E4E7EF] dark:border-[#262A38] px-2.5 py-1.5 hover:border-[#2563EB]">
+                              <div className="flex-1 min-w-0 text-[12.5px]">
+                                <b className="text-[#0F1117] dark:text-[#F0F2FA]">{m.name}</b>{m.businessName ? ` · ${m.businessName}` : ""}
+                                <span className="text-[#8B92A9]"> {[m.phoneHint, m.status].filter(Boolean).join(" · ")}</span>
+                              </div>
+                              <span className="text-[11px] font-semibold text-[#2563EB]">Select</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {!upNoLead && matches.length > 0 && (
+                        <div className="mt-2 text-[11px] text-[#8B92A9]">
+                          Suggested from the client details: {matches.slice(0, 3).map((m, i) => (
+                            <button key={m.id} className="font-semibold text-[#2563EB] hover:underline" onClick={() => linkLead(m)}>{i ? ", " : ""}{m.name}</button>
+                          ))}
+                        </div>
+                      )}
+                      <label className="mt-2 flex items-center gap-2 text-[12px] text-[#4B5168] dark:text-[#9DA3BB] cursor-pointer">
+                        <input type="checkbox" checked={upNoLead} onChange={(e) => { setUpNoLead(e.target.checked); setErr(""); }} />
+                        No lead yet — link it later from the Quotations list
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
+              <div className="rounded-xl border border-[#C9D4EE] dark:border-[#2A3550] bg-[#F8FAFF] dark:bg-[#141A2A] p-3">
+                <div className="text-[12.5px] font-bold text-[#0F1117] dark:text-[#F0F2FA] mb-2">{isPage ? "2. " : ""}Is a quotation number already written on this quotation? <span className="text-[#DC2626]">*</span></div>
+                <div className="flex gap-4 text-[13px] text-[#0F1117] dark:text-[#F0F2FA]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="radio" name="upHasNumber" checked={upForm.hasNumber === "yes"} onChange={() => { setUpForm((f) => ({ ...f, hasNumber: "yes" })); setErr(""); }} /> Yes
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="radio" name="upHasNumber" checked={upForm.hasNumber === "no"} onChange={() => { setUpForm((f) => ({ ...f, hasNumber: "no", number: "" })); setErr(""); }} /> No — give it the next number
+                  </label>
+                </div>
+                {upForm.hasNumber === "yes" && (
+                  <div className="mt-2">
+                    <label className={lbl}>Quotation number written on it <span className="text-[#DC2626]">*</span></label>
+                    <input className={`${inp} ${upForm.number.trim() && upNumberProblem ? "border-[#DC2626]" : ""}`} value={upForm.number} autoFocus
+                           placeholder={`${numPrefix}/${new Date().getFullYear()}/0009`}
+                           onChange={(e) => { setUpForm((f) => ({ ...f, number: e.target.value })); setErr(""); }} />
+                    {upForm.number.trim() && (
+                      <div className={`text-[11px] mt-1 ${upNumberProblem ? "text-[#DC2626]" : "text-[#16A34A]"}`}>
+                        {upNumberProblem || "Format OK — checked for duplicates when you upload."}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {upForm.hasNumber === "no" && (
+                  <div className="text-[11px] text-[#8B92A9] mt-1.5">It will get the next {numPrefix} number automatically.</div>
+                )}
+              </div>
               {isPage && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[["clientName", "Client name", ""], ["clientCompany", "Client company", "Business / company name"],
@@ -1254,7 +1361,7 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
                 </div>
                 <div className="sm:col-span-2"><label className={lbl}>Note</label><input className={inp} value={upForm.remark} onChange={(e) => setUpForm((f) => ({ ...f, remark: e.target.value }))} placeholder="Sent on WhatsApp after the meeting" /></div>
               </div>
-              <p className="text-[11px] text-[#8B92A9]">The file gets the next quotation number, the same as a built quotation.</p>
+              <p className="text-[11px] text-[#8B92A9]">{upForm.hasNumber === "yes" ? "The file is saved under the number written on it." : "The file gets the next quotation number, the same as a built quotation."}</p>
             </div>
           ) : (
             editBody
