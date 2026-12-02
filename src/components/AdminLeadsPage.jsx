@@ -2854,15 +2854,6 @@ export default function AdminLeadsPage() {
                               AI
                             </button>
                             <button
-                              title="Quotations"
-                              aria-label={`Quotations for ${l.name}`}
-                              onClick={e => { e.stopPropagation(); navigate(`/quotations?lead=${encodeURIComponent(l._id || l.id)}&name=${encodeURIComponent(l.name || "")}`); }}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-semibold bg-[#EEF3FF] dark:bg-[#1A2540] text-[#2563EB] dark:text-[#4F8EF7] hover:bg-[#DCE7FF] dark:hover:bg-[#1F2D4D] border border-[#DCE7FF] dark:border-[#24365C] transition whitespace-nowrap"
-                            >
-                              <FileText className="w-3 h-3" />
-                              Quote
-                            </button>
-                            <button
                               onClick={e => { e.stopPropagation(); setSelected(l); }}
                               className="w-6 h-6 rounded-lg bg-[#EEF3FF] dark:bg-[#1A2540] text-[#2563EB] dark:text-[#4F8EF7] opacity-0 group-hover:opacity-100 transition flex items-center justify-center"
                             >

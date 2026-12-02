@@ -2,17 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { attendance as A } from './api.js';
 import { getPosition } from './location.js';
 import { useSocketEvent } from './socket.jsx';
+import { computeWorkedSecs as sharedWorkedSecs } from '../utils/workedTime.js';
 
 const Ctx = createContext(null);
 
+// Shared, millisecond-precise calculation — breaks pause the clock, never reduce it.
 export function computeWorkedSecs(rec, now = Date.now()) {
-  if (!rec?.loginTime) return 0;
-  const end = rec.logoutTime ? new Date(rec.logoutTime).getTime() : now;
-  const activeBreakMs = !rec.logoutTime && rec.activeBreakIndex != null
-    ? now - new Date(rec.breaks?.[rec.activeBreakIndex]?.startTime || now).getTime()
-    : 0;
-  const breakMins = (rec.totalBreakMinutes || 0) + Math.round(activeBreakMs / 60000);
-  return Math.max(0, (end - new Date(rec.loginTime).getTime()) / 1000 - breakMins * 60);
+  return sharedWorkedSecs(rec, now);
 }
 
 export function AttendanceProvider({ children }) {
@@ -87,7 +83,12 @@ export function AttendanceProvider({ children }) {
   const endBreak = useCallback(async () => {
     if (record?.status === 'idle') {
       const r = await A.ping();
-      setRecord((p) => ({ ...p, status: 'active', activeBreakIndex: null, ...(r || {}) }));
+      setRecord((p) => {
+        const breaks = Array.isArray(p?.breaks) ? p.breaks.slice() : [];
+        const i = p?.activeBreakIndex;
+        if (i != null && breaks[i] && !breaks[i].endTime) breaks[i] = { ...breaks[i], endTime: new Date().toISOString() };
+        return { ...p, breaks, status: 'active', activeBreakIndex: null };
+      });
     } else {
       const r = await A.breakEnd();
       if (r) setRecord(r);

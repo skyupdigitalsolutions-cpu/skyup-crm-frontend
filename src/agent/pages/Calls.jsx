@@ -221,7 +221,7 @@ export default function Calls() {
                           <span className="row-main">
                             <span className="row-title"><span>{u.name || 'Unknown'}</span></span>
                             <span className="row-sub" style={{ display: 'block' }}>
-                              {maskPhone(phone)}, {days <= 0 ? 'assigned today' : `waiting ${days} ${days === 1 ? 'day' : 'days'}`}
+                              {maskPhone(phone)}, {days <= 0 ? 'assigned today' : `${days} ${days === 1 ? 'day' : 'days'} older lead`}
                             </span>
                           </span>
                         </Link>

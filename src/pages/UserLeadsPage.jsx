@@ -719,15 +719,18 @@ function UpdateDrawer({ lead, onClose, onSaved }) {
   const STATUS_OPTIONS = cz.employeeStatuses().map(s => s.key);
   const [customValues, setCustomValues] = useState(lead.customFields || {});
 
-  // Selecting the company's "Not Interested" status runs the NI workflow.
+  // Status + quality are AUTOMATIC (derived on the server from the call outcome).
+  // Picking the company's "Not Interested" OUTCOME runs the NI workflow.
   const niStatus = wf.notInterested?.finalStatus || "Not Interested";
-  const isNI = status === niStatus && wf.notInterested?.enabled !== false;
+  const isNI = cz.findOutcome(outcome)?.behavior === "notInterested" && wf.notInterested?.enabled !== false;
 
   // Already marked Interested? Hide the "Interested" outcome so it can't be repeated.
   const alreadyInterested = (() => {
     if (wf.leadUpdate?.hideInterestedOnceInterested === false) return false;
+    // FIX: "open" (In Progress) does NOT mean Interested — it hid the chip for
+    // leads that were never reached.
     const cat = cz.statusCategory(lead.status);
-    if (cat === "interested" || cat === "open" || cat === "won") return true;
+    if (cat === "interested" || cat === "won") return true;
     const hist = Array.isArray(lead.callHistory) ? lead.callHistory : [];
     return hist.some(h => cz.findOutcome(h.outcome)?.behavior === "interested" || (h.outcome || "").toLowerCase() === "interested");
   })();
@@ -753,8 +756,8 @@ function UpdateDrawer({ lead, onClose, onSaved }) {
         const res = await api.patch(`/lead/${lead.id}/not-interested`, { remark: remark.trim() });
         updatedLead = res.data?.lead || res.data;
       } else {
-        const body = { status, remark: remark.trim(), outcome };
-        if (temperature)  body.temperature  = temperature;
+        // No status / temperature sent — the server derives both from the outcome.
+        const body = { remark: remark.trim(), outcome };
         if (Object.keys(customValues || {}).length) body.customFields = customValues;
         // Match mobile: send the follow-up as a full ISO timestamp (date + time).
         if (followUpDate) body.followUpDate = new Date(followUpDate).toISOString();
@@ -784,7 +787,7 @@ function UpdateDrawer({ lead, onClose, onSaved }) {
         status:         isNI ? (updatedLead?.status || niStatus) : (updatedLead?.status || status),
         customFields:   updatedLead?.customFields || customValues,
         remark:         remark.trim(),
-        temperature:    temperature || lead.temperature,
+        temperature:    updatedLead?.temperature || lead.temperature,
         // Persist nurture selections into local lead state so they survive
         // without a full refresh (backend is the source of truth on next load).
         industry:       (showNurtureFields && industry) ? industry : (updatedLead?.industry ?? lead.industry),
@@ -969,27 +972,10 @@ function UpdateDrawer({ lead, onClose, onSaved }) {
               )}
               <div className="px-6 py-5 space-y-4">
                 <p className="text-[16px] font-bold text-[#8B92A9] dark:text-gray-400 uppercase tracking-widest">Update Lead</p>
-                <div>
-                  <label className="block text-[16px] font-semibold text-[#4B5168] dark:text-white mb-1.5">Status</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {STATUS_OPTIONS.map(s => {
-                      const sc2   = statusConfigFor(s);
-                      const active = status === s;
-                      return (
-                        <button key={s} onClick={() => setStatus(s)}
-                          className={`px-3 py-2 rounded-xl border-2 text-[16px] font-semibold transition flex items-center gap-1.5 ${
-                            active
-                              ? `${sc2.bg} ${sc2.text} border-current`
-                              : "border-[#E4E7EF] dark:border-[#262A38] text-[#4B5168] dark:text-white hover:border-[#CBD5E1]"
-                          }`}>
-                          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: active ? sc2.dot : "#CBD5E1" }} />
-                          {statusDisplayLabel(s)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                {!isNI && (
+                <p className="text-[13px] text-[#8B92A9] flex items-center gap-1.5">
+                  Status and {cz.leadField("temperature").label || "Lead Quality"} update automatically from the call outcome.
+                </p>
+                {(
                   <div>
                     <label className="block text-[16px] font-semibold text-[#4B5168] dark:text-white mb-1.5">
                       Call Outcome
@@ -1006,36 +992,6 @@ function UpdateDrawer({ lead, onClose, onSaved }) {
                       {OUTCOME_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
                     </select>
                   </div>
-                )}
-                {cz.leadField("temperature").visible !== false && canQuality && (
-                <div>
-                  <label className="block text-[16px] font-semibold text-[#4B5168] dark:text-white mb-1.5">{cz.leadField("temperature").label || "Lead Quality"}</label>
-                  <div className="grid grid-cols-4 gap-2">
-                    {["", ...TEMPS.map(t => t.key)].map(q => {
-                      const tObj   = TEMPS.find(t => t.key === q);
-                      const colors = { "": "#8B92A9", ...Object.fromEntries(TEMPS.map(t => [t.key, paletteOf(t.color).dot])) };
-                      const labels = { "": "— None", ...Object.fromEntries(TEMPS.map(t => [t.key, t.label])) };
-                      const active = temperature === q;
-                      // A quality flagged "runs cold flow" opens the ColdReassignModal
-                      // (same flow as Not Interested) — Customize CRM → Lead Quality.
-                      const handleQualityClick = () => {
-                        if (tObj?.triggersColdFlow && wf.cold?.enabled !== false && cz.can("canMarkCold", "employee")) { setShowColdModal(true); return; }
-                        setTemperature(q);
-                      };
-                      return (
-                        <button key={q} type="button" onClick={handleQualityClick}
-                          className={`px-2 py-2 rounded-xl border-2 text-[16px] font-semibold transition ${
-                            active
-                              ? "border-current"
-                              : "border-[#E4E7EF] dark:border-[#262A38] text-[#4B5168] dark:text-white hover:border-[#CBD5E1]"
-                          }`}
-                          style={active ? { color: colors[q], borderColor: colors[q], background: colors[q] + "15" } : {}}>
-                          {labels[q]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
                 )}
                 {/* ── Industry & Service (Nurture Sequence) ────────────────── */}
                 {showNurtureFields && (
@@ -1651,16 +1607,6 @@ export default function UserLeadsPage() {
                                 d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
                             </svg>
                             Recordings
-                          </button>
-                          <button
-                            title="Quotations"
-                            aria-label={`Quotations for ${l.name}`}
-                            onClick={e => { e.stopPropagation(); navigate(`/quotations?lead=${encodeURIComponent(l._id || l.id)}&name=${encodeURIComponent(l.name || "")}`); }}
-                            className="ml-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[16px] font-semibold bg-[#EEF3FF] dark:bg-[#1A2540] text-[#2563EB] dark:text-[#4F8EF7] hover:bg-[#DCE7FF] dark:hover:bg-[#1F2D4D] border border-[#DCE7FF] dark:border-[#24365C] transition">
-                            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                            </svg>
-                            Quote
                           </button>
                         </td>
                       </tr>

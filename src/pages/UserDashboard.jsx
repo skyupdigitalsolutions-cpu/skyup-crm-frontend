@@ -10,6 +10,7 @@ import { normalizePhone } from "../utils/normalizePhone";
 import { getRole } from "../data/dataService";
 import { fetchAllPages } from "../utils/fetchAllPages";
 import { serverNow } from "../utils/serverTime";
+import { computeWorkedSecs } from "../utils/workedTime";
 import CRMEncryption from "../utils/CRMEncryption";
 // FIX (clock/timezone bug): see getGreeting() below.
 import { toIST } from "../utils/dateUtils";
@@ -181,23 +182,8 @@ function breakEntryDurMins(b) {
 }
 
 function computeWorkedSecsFixed(record) {
-  if (!record?.loginTime) return 0;
-  const loginMs = new Date(record.loginTime).getTime();
-  // FIX (clock-skew audit): was Date.now() when logoutTime is absent (i.e.
-  // still clocked in — the live-ticking case this bug actually affected).
-  const endMs   = record.logoutTime ? new Date(record.logoutTime).getTime() : serverNow();
-  if (isNaN(loginMs) || isNaN(endMs)) return 0;
-  const elapsedMs = Math.max(0, endMs - loginMs);
-  const completedBreakMs = computeTotalBreakMins(record) * 60 * 1000;
-  let ongoingBreakMs = 0;
-  if (record.activeBreakIndex != null) {
-    const ab = (record.breaks || [])[record.activeBreakIndex];
-    if (ab?.startTime && !ab?.endTime) {
-      const bStart = new Date(ab.startTime).getTime();
-      if (!isNaN(bStart)) ongoingBreakMs = Math.max(0, serverNow() - bStart);
-    }
-  }
-  return Math.max(0, Math.round((elapsedMs - completedBreakMs - ongoingBreakMs) / 1000));
+  // Shared, millisecond-precise calculation — breaks pause the clock, never reduce it.
+  return computeWorkedSecs(record, serverNow());
 }
 
 function AttendanceMiniWidget() {
@@ -288,8 +274,15 @@ function AttendanceMiniWidget() {
       // defense-in-depth the mobile app's manual Resume handler already uses.
       try {
         const res = await api.post("/attendance/ping");
-        if (res.data?.status && res.data.status !== "idle") {
-          setRecord((prev) => (prev ? { ...prev, status: res.data.status, activeBreakIndex: null } : prev));
+        // Only an IDLE → active transition ends a break; a manual break must keep running.
+        if (res.data?.status === "active") {
+          setRecord((prev) => {
+            if (!prev || prev.status !== "idle") return prev;
+            const breaks = Array.isArray(prev.breaks) ? prev.breaks.slice() : [];
+            const i = prev.activeBreakIndex;
+            if (i != null && breaks[i] && !breaks[i].endTime) breaks[i] = { ...breaks[i], endTime: new Date(serverNow()).toISOString() };
+            return { ...prev, breaks, status: "active", activeBreakIndex: null };
+          });
         }
       } catch {}
     }, 60000);
@@ -801,22 +794,24 @@ function UpdateStatusModal({ lead, onClose, onSaved, onNotInterested, projects =
   };
 
   const handleSave = async () => {
+    const _oc = OUTCOMES.find(o => o.key === outcome);
+    // "Not Interested" is picked as an OUTCOME now → run the NI workflow.
+    if (_oc?.behavior === "notInterested" && niFlowOn) { onNotInterested(); return; }
     setLoading(true); setError("");
     try {
-      const body = { status, remark, outcome, projects: selectedProjects };
-      if (temp) { body.temperature = temp; body.Quality = temp; }
-      const _oc = OUTCOMES.find(o => o.key === outcome);
-      if (status !== niStatus && (!_oc || _oc.followUp !== "none")) { body.followUpDate = toFollowUpISO(followUpDate || getTomorrowStr()); }
+      // Status + quality are derived on the server from the outcome — not sent.
+      const body = { remark, outcome, projects: selectedProjects };
+      if (!_oc || _oc.followUp !== "none") { body.followUpDate = toFollowUpISO(followUpDate || getTomorrowStr()); }
       const res = await api.patch(`/lead/${lead.id || lead._id}`, body);
       onSaved({
         ...lead,
         ...(res.data || {}),
         id: lead.id || String(lead._id),
-        status,
+        status: res.data?.status || lead.status,
         remark,
         outcome,
-        temperature: temp || res.data?.temperature || null,
-        Quality: temp || res.data?.temperature || null,
+        temperature: res.data?.temperature || lead.temperature || null,
+        Quality: res.data?.temperature || lead.temperature || null,
         projects: selectedProjects,
         _newEntry: { outcome, remark, calledAt: new Date().toISOString(), userName: "You" },
       });
@@ -840,15 +835,6 @@ function UpdateStatusModal({ lead, onClose, onSaved, onNotInterested, projects =
         </div>
 
         <div className="space-y-3 mb-4">
-          {/* Status */}
-          <div>
-            <label className="block text-[11px] font-semibold text-[#8B92A9] mb-1 uppercase tracking-wide">Status</label>
-            <select value={status} onChange={handleStatusChange} className={CLS}>
-              {employeeStatuses().map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
-            </select>
-            {niFlowOn && <p className="text-[10px] text-amber-500 mt-1">Selecting "{statusLabel(niStatus)}" opens the reassignment workflow.</p>}
-          </div>
-
           {/* Call Outcome */}
           <div>
             <label className="block text-[11px] font-semibold text-[#8B92A9] mb-1 uppercase tracking-wide">Call Outcome</label>
@@ -857,21 +843,7 @@ function UpdateStatusModal({ lead, onClose, onSaved, onNotInterested, projects =
             </select>
           </div>
 
-          {/* Lead Quality */}
-          <div>
-            <label className="block text-[11px] font-semibold text-[#8B92A9] mb-1 uppercase tracking-wide">Lead Quality</label>
-            <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-              {[
-                {val:"",    label:"None",  Icon:null,      color:"#8B92A9", bg:"bg-gray-50 dark:bg-gray-900/30"},
-                ...TEMPS.map(t => ({ val: t.key, label: t.label, Icon: TEMP_ICONS[t.key] || null, color: paletteOf(t.color).dot, bg: paletteOf(t.color).soft })),
-              ].map(q => (
-                <button key={q.val} type="button" onClick={() => setTemp(q.val)}
-                  className={`py-2 px-1 rounded-xl border-2 text-[10px] sm:text-[11px] font-semibold transition ${q.bg} ${temp === q.val ? "border-current scale-[1.03]" : "border-transparent opacity-60 hover:opacity-100"}`}
-                  style={{ color: q.color, borderColor: temp === q.val ? q.color : undefined }}><span className="inline-flex items-center justify-center gap-1">{q.Icon && <q.Icon className="w-3 h-3 shrink-0" />}{q.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <p className="text-[10px] text-[#8B92A9]">Status and lead quality update automatically from the call outcome.</p>
 
           {/* Remark */}
           <div>
@@ -891,7 +863,7 @@ function UpdateStatusModal({ lead, onClose, onSaved, onNotInterested, projects =
          
 
           {/* Follow-up Date */}
-          {status !== niStatus && (
+          {(OUTCOMES.find(o => o.key === outcome)?.followUp !== "none") && (
             <div>
               <label className="block text-[11px] font-semibold text-[#8B92A9] mb-1 uppercase tracking-wide">Follow-up Date &amp; Time</label>
               <input type="datetime-local" value={followUpDate} min={getTodayStr()} onChange={e => setFollowUpDate(e.target.value)} className={CLS} />
@@ -951,7 +923,6 @@ function EditLeadModal({ lead, onClose, onSave }) {
           </div>
           {[
             { label: "Source", key: "source", options: allSources() },
-            { label: "Status", key: "status", options: allStatuses() },
           ].map(f => (
             <div key={f.key} className="flex flex-col gap-1">
               <label className="text-[11px] font-medium text-[#8B92A9] dark:text-[#565C75] uppercase tracking-wide">{f.label}</label>
@@ -974,7 +945,6 @@ function EditLeadModal({ lead, onClose, onSave }) {
                 mobile:   form.phone || form.mobile,
                 source:   form.source,
                 campaign: form.campaign === "—" ? "" : form.campaign,
-                status:   form.status,
                 remark:   form.remark,
               };
               let payload = basePayload;

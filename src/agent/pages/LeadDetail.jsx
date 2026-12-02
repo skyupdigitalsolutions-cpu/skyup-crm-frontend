@@ -4,7 +4,7 @@ import { createRepeatEnquiry, getEnquiryHistory, getLead, getLeadActionSummary, 
 import { downloadVCard } from '../contactCard.js';
 import { isIOS } from '../pwa.js';
 import CallLogList from '../components/CallLogList.jsx';
-import { STATUS_OPTIONS, STATUS_TONE, TEMPERATURES } from '../constants.js';
+import { STATUS_TONE } from '../constants.js';
 import { fmtDate, fmtRelativeDay, initials, maskPhone, telHref, whatsappHref } from '../format.js';
 import { useLeads } from '../leads.jsx';
 import { peekReturnedCall, savePendingCall } from '../pendingCall.js';
@@ -190,23 +190,14 @@ export default function LeadDetail() {
           {ai.error ? <div className="alert error" role="alert" style={{ marginTop: 10 }}>{ai.error}</div> : null}
         </div>
 
+        {/* Status + temperature are automatic — derived on the server from call remarks. */}
         <div className="section">
-          <div className="section-head"><h2>Temperature</h2></div>
-          <div className="seg" role="group" aria-label="Lead temperature">
-            {TEMPERATURES.map((t) => (
-              <button key={t} className={`t-${t}${lead.temperature === t ? ' on' : ''}`}
-                aria-pressed={lead.temperature === t}
-                onClick={() => lead.temperature !== t && change('temperature', t, 'Temperature')}>{t}</button>
-            ))}
-          </div>
-        </div>
-
-        <div className="section">
-          <div className="section-head"><h2>Status</h2></div>
-          <select className="select" value={lead.status}
-            onChange={(e) => change('status', e.target.value, 'Status')} aria-label="Lead status">
-            {[...new Set([...STATUS_OPTIONS, lead.status])].map((s) => <option key={s}>{s}</option>)}
-          </select>
+          <div className="section-head"><h2>Status &amp; temperature</h2></div>
+          <p className="small">
+            <span className={`tag tone-${STATUS_TONE[lead.status] || 'muted'}`}>{lead.status}</span>{' '}
+            {lead.temperature ? <span className={`tag t-${lead.temperature}`}>{lead.temperature}</span> : null}
+          </p>
+          <p className="small muted" style={{ margin: '6px 0 0' }}>Updated automatically from your call outcomes.</p>
         </div>
 
         {(leadIsClosed || enquiries.length > 1) ? (

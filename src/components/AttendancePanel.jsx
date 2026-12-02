@@ -10,6 +10,7 @@ import { Moon } from "lucide-react";
 // the rest of the website, regardless of the viewer's machine/browser TZ.
 import { formatTime } from "../utils/dateUtils";
 import { serverNow } from "../utils/serverTime";
+import { computeWorkedSecs } from "../utils/workedTime";
 import IdleRemarkModal from "./IdleRemarkModal";
 
 const IDLE_MS         = 5 * 60 * 1000;
@@ -61,19 +62,8 @@ export default function AttendancePanel() {
     }
 
     const tick = () => {
-      // FIX (clock-skew audit): was Date.now() — see src/utils/serverTime.js.
-      const ongoingBreakMins =
-        record.activeBreakIndex !== null && record.activeBreakIndex !== undefined
-          ? Math.round(
-              (serverNow() - new Date(record.breaks?.[record.activeBreakIndex]?.startTime || serverNow())) / 60000
-            )
-          : 0;
-      const breakMins = (record.totalBreakMinutes || 0) + ongoingBreakMins;
-      const secs = Math.max(
-        0,
-        Math.round((serverNow() - new Date(record.loginTime)) / 1000) - breakMins * 60
-      );
-      setElapsed(secs);
+      // Shared, millisecond-precise calculation — breaks pause the clock, never reduce it.
+      setElapsed(computeWorkedSecs(record, serverNow()));
     };
 
     tick();
@@ -97,8 +87,15 @@ export default function AttendancePanel() {
     pingTimerRef.current = setInterval(async () => {
       try {
         const res = await api.post("/attendance/ping");
-        if (res.data?.status && res.data.status !== "idle") {
-          setRecord((prev) => (prev ? { ...prev, status: res.data.status, activeBreakIndex: null } : prev));
+        // Only an IDLE → active transition ends a break; a manual break must keep running.
+        if (res.data?.status === "active") {
+          setRecord((prev) => {
+            if (!prev || prev.status !== "idle") return prev;
+            const breaks = Array.isArray(prev.breaks) ? prev.breaks.slice() : [];
+            const i = prev.activeBreakIndex;
+            if (i != null && breaks[i] && !breaks[i].endTime) breaks[i] = { ...breaks[i], endTime: new Date(serverNow()).toISOString() };
+            return { ...prev, breaks, status: "active", activeBreakIndex: null };
+          });
         }
       } catch {}
     }, 60_000);
