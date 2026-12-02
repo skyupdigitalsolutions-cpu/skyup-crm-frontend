@@ -11,6 +11,7 @@ import { getRole } from "../data/dataService";
 import { fetchAllPages } from "../utils/fetchAllPages";
 import { serverNow } from "../utils/serverTime";
 import { computeWorkedSecs } from "../utils/workedTime";
+import { recentlyActive } from "../utils/userActivity";
 import CRMEncryption from "../utils/CRMEncryption";
 // FIX (clock/timezone bug): see getGreeting() below.
 import { toIST } from "../utils/dateUtils";
@@ -268,6 +269,9 @@ function AttendanceMiniWidget() {
   useEffect(() => {
     if (!record?.loginTime || record?.logoutTime) return;
     pingTimerRef.current = setInterval(async () => {
+      // Only report activity when someone actually used this tab recently —
+      // otherwise the ping kept the employee "active" forever (see userActivity.js).
+      if (!recentlyActive(IDLE_MS)) return;
       // FIX: applying the response directly here too (not just relying on the
       // attendance:updated socket listener above) — the socket can be
       // mid-reconnect at the exact moment this fires, and this is the same
@@ -306,6 +310,9 @@ function AttendanceMiniWidget() {
         // the idle cutoff, even though this browser tab has been idle.
         // Only show the idle banner when it actually went idle.
         setIdleWarning(res.data?.status === "idle");
+        // Server said "still active" (another device pinged recently) — check
+        // again in a minute instead of never retrying.
+        if (res.data?.status !== "idle") idleTimerRef.current = setTimeout(goIdle, 60 * 1000);
       } catch {}
     };
     const events = ["mousemove", "keydown", "mousedown", "touchstart", "scroll"];

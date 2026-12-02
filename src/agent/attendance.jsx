@@ -3,6 +3,7 @@ import { attendance as A } from './api.js';
 import { getPosition } from './location.js';
 import { useSocketEvent } from './socket.jsx';
 import { computeWorkedSecs as sharedWorkedSecs } from '../utils/workedTime.js';
+import { recentlyActive } from '../utils/userActivity.js';
 
 const Ctx = createContext(null);
 
@@ -46,6 +47,8 @@ export function AttendanceProvider({ children }) {
     if (state !== 'in') return undefined;
     let timer = null;
     const ping = async () => {
+      // A visible-but-unattended tab must not keep the employee "active".
+      if (!recentlyActive(5 * 60 * 1000)) return;
       try {
         const r = await A.ping();
         if (r?.status && r.status !== 'idle') {
