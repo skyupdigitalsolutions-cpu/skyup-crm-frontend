@@ -25,6 +25,10 @@ export function installActivityTracking() {
 }
 installActivityTracking();
 
+// Pings report activity only for input in the last ~70 s, so the server's
+// 5-minute idle count starts from the last REAL input (same as the phone app).
+export const PING_WINDOW_MS = 70 * 1000;
+
 /** True when this tab had real user input within `ms` (default 5 min). */
 export function recentlyActive(ms = 5 * 60 * 1000) {
   return Date.now() - lastInputAt < ms;

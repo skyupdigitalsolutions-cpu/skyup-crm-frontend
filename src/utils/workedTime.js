@@ -39,6 +39,18 @@ export function computeBreakMs(rec, nowMs = Date.now()) {
   return ms;
 }
 
+// For the employee's OWN live clock: never show less than already shown for the
+// same session (tiny phone/server timing differences can't pull it back).
+const _floors = new Map();
+export function displayWorkedSecs(rec, nowMs = Date.now()) {
+  const v = computeWorkedSecs(rec, nowMs);
+  if (!rec?.loginTime) return v;
+  const key = `${rec.user?._id || rec.user || ""}|${rec.date || ""}|${rec.loginTime}`;
+  const shown = Math.max(v, _floors.get(key) || 0);
+  _floors.set(key, shown);
+  return shown;
+}
+
 export function computeWorkedSecs(rec, nowMs = Date.now()) {
   if (!rec?.loginTime) return 0;
   const loginMs = toMs(rec.loginTime);

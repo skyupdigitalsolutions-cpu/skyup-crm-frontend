@@ -10,8 +10,8 @@ import { normalizePhone } from "../utils/normalizePhone";
 import { getRole } from "../data/dataService";
 import { fetchAllPages } from "../utils/fetchAllPages";
 import { serverNow } from "../utils/serverTime";
-import { computeWorkedSecs } from "../utils/workedTime";
-import { recentlyActive } from "../utils/userActivity";
+import { displayWorkedSecs } from "../utils/workedTime";
+import { recentlyActive, PING_WINDOW_MS } from "../utils/userActivity";
 import CRMEncryption from "../utils/CRMEncryption";
 // FIX (clock/timezone bug): see getGreeting() below.
 import { toIST } from "../utils/dateUtils";
@@ -184,7 +184,7 @@ function breakEntryDurMins(b) {
 
 function computeWorkedSecsFixed(record) {
   // Shared, millisecond-precise calculation — breaks pause the clock, never reduce it.
-  return computeWorkedSecs(record, serverNow());
+  return displayWorkedSecs(record, serverNow());
 }
 
 function AttendanceMiniWidget() {
@@ -271,7 +271,7 @@ function AttendanceMiniWidget() {
     pingTimerRef.current = setInterval(async () => {
       // Only report activity when someone actually used this tab recently —
       // otherwise the ping kept the employee "active" forever (see userActivity.js).
-      if (!recentlyActive(IDLE_MS)) return;
+      if (!recentlyActive(PING_WINDOW_MS)) return;
       // FIX: applying the response directly here too (not just relying on the
       // attendance:updated socket listener above) — the socket can be
       // mid-reconnect at the exact moment this fires, and this is the same

@@ -10,8 +10,8 @@ import { Moon } from "lucide-react";
 // the rest of the website, regardless of the viewer's machine/browser TZ.
 import { formatTime } from "../utils/dateUtils";
 import { serverNow } from "../utils/serverTime";
-import { computeWorkedSecs } from "../utils/workedTime";
-import { recentlyActive } from "../utils/userActivity";
+import { displayWorkedSecs } from "../utils/workedTime";
+import { recentlyActive, PING_WINDOW_MS } from "../utils/userActivity";
 import IdleRemarkModal from "./IdleRemarkModal";
 
 const IDLE_MS         = 5 * 60 * 1000;
@@ -57,14 +57,13 @@ export default function AttendancePanel() {
 
   // ── Live work timer ───────────────────────────────────────────────────────
   useEffect(() => {
-    if (!record?.loginTime || record?.logoutTime) {
-      setElapsed(0);
-      return;
-    }
+    if (!record?.loginTime) { setElapsed(0); return; }
+    // FIX: after Clock Out this showed 0 — show the day's final total.
+    if (record?.logoutTime) { setElapsed(displayWorkedSecs(record, serverNow())); return; }
 
     const tick = () => {
       // Shared, millisecond-precise calculation — breaks pause the clock, never reduce it.
-      setElapsed(computeWorkedSecs(record, serverNow()));
+      setElapsed(displayWorkedSecs(record, serverNow()));
     };
 
     tick();
@@ -86,7 +85,7 @@ export default function AttendancePanel() {
   useEffect(() => {
     if (!record?.loginTime || record?.logoutTime) return;
     pingTimerRef.current = setInterval(async () => {
-      if (!recentlyActive(IDLE_MS)) return; // no one at this tab — let idle detection work
+      if (!recentlyActive(PING_WINDOW_MS)) return; // no one at this tab — let idle detection work
       try {
         const res = await api.post("/attendance/ping");
         // Only an IDLE → active transition ends a break; a manual break must keep running.
