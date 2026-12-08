@@ -22,7 +22,7 @@ const toDay = (d) => (d ? new Date(new Date(d).getTime() + 330 * 60000).toISOStr
 const fmtDay = (d) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 const errMsg = (e, f) => e?.response?.data?.message || f;
 
-const DEFAULT_HEADS = ["Office Expenses", "Salary", "Rent", "Electricity", "Internet & Phone", "Travel & Conveyance", "Printing & Stationery",
+const DEFAULT_HEADS = ["Office Expenses", "Salary", "Professional Tax Returns Employer", "GST Payment", "TDS Payment", "Rent", "Electricity", "Internet & Phone", "Travel & Conveyance", "Printing & Stationery",
   "Marketing & Advertising", "Vendor / Freelancer Payment", "Software & Subscriptions", "Repairs & Maintenance", "Staff Welfare", "Petty Cash", "Professional Fees"];
 const MODES = [["cash", "Cash"], ["cheque", "Cheque"], ["online", "Online payment"]];
 
@@ -57,7 +57,12 @@ export default function VouchersPage() {
     try { setData(await listVouchers(Object.fromEntries(Object.entries(filters).filter(([, v]) => v)))); }
     catch (e) { setData({ vouchers: [], heads: [], summary: { count: 0, payable: 0 } }); toast.error(errMsg(e, "Could not load vouchers.")); }
   };
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filters.from, filters.to]);
+  // Search filters as you type (debounced); clearing it shows every voucher again.
+  useEffect(() => {
+    const t = setTimeout(load, filters.search ? 350 : 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.from, filters.to, filters.search]);
   useEffect(() => { getCompanyDetails().then(setCompany).catch(() => {}); }, []);
 
   const t = useMemo(() => totalsOf(form), [form]);
@@ -157,7 +162,7 @@ export default function VouchersPage() {
                 </div></div>
               {form.paymentMode !== "cash" && (
                 <div><label className={lbl}>{form.paymentMode === "cheque" ? "Cheque number *" : "Payment reference (UTR / UPI ref) *"}</label>
-                  <input className={inputCls} value={form.paymentRef} maxLength={120} onChange={(e) => set("paymentRef", e.target.value)} /></div>
+                  <input className={inputCls} value={form.paymentRef} maxLength={120} onChange={(e) => set("paymentRef", e.target.value)} placeholder={form.paymentMode === "cheque" ? "000123" : "UPI - 628399457014"} /></div>
               )}
             </div>
             <div className="self-start rounded-xl bg-slate-50 p-3 text-[13px] dark:bg-[#141925]">
@@ -168,7 +173,7 @@ export default function VouchersPage() {
             </div>
           </div>
 
-          <p className="text-[12px] text-slate-500">"Amount received by", "Voucher prepared by" and "Authorised person" are left blank on the printed voucher for names and signatures.</p>
+          <p className="text-[12px] text-slate-500">The printed voucher shows POOJA as "Voucher prepared by" and "Authorised person"; "Amount received by" and all signatures are left blank to fill by hand.</p>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -203,12 +208,37 @@ export default function VouchersPage() {
         <button className={`${btnPrimary} ml-auto`} onClick={startNew}><Plus className="h-4 w-4" />New voucher</button>
       </div>
       {data?.summary && (
-        <p className="mb-2 text-[12px] text-slate-500">{data.summary.count} voucher{data.summary.count === 1 ? "" : "s"} · paid out {inr(data.summary.payable)} (cancelled not counted)</p>
+        <p className="mb-2 text-[12px] text-slate-500">{data.summary.count} voucher{data.summary.count === 1 ? "" : "s"} · paid out {inr(data.summary.payable)} (cancelled not counted){data.summary.shown && data.summary.shown < data.summary.count ? ` · showing the latest ${data.summary.shown} — use the dates or search to narrow down` : ""}</p>
       )}
       {!list ? <div className="py-10 text-center text-slate-400"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></div>
         : list.length === 0 ? <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-[13px] text-slate-500 dark:border-[#2A3040]">No vouchers yet. Click "New voucher" to make one.</div>
-        : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#1F2533]">
+        : (<>
+          {/* phones: one card per voucher, actions always in view */}
+          <div className="space-y-2 sm:hidden">
+            {list.map((v) => (
+              <div key={v._id} className={`rounded-xl border border-slate-200 bg-white p-3 text-[13px] dark:border-[#1F2533] dark:bg-[#0F141E] ${v.status === "cancelled" ? "opacity-60" : ""}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold">{v.voucherNo}{v.status === "cancelled" && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">CANCELLED</span>}</p>
+                    <p className="text-[12px] text-slate-500">{fmtDay(v.voucherDate)} · {v.debitAccountHead}</p>
+                  </div>
+                  <p className="whitespace-nowrap font-bold">{inr(v.payableTotal)}</p>
+                </div>
+                <p className="mt-1 line-clamp-2 text-[12px] text-slate-600 dark:text-slate-300">{(v.lines || []).map((l) => l.details).join(", ")}</p>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-[11.5px] capitalize text-slate-500">{v.paymentMode}{v.paymentRef ? ` · ${v.paymentRef}` : ""}{v.tdsAmount > 0 ? ` · TDS ${inr(v.tdsAmount)}` : ""}</span>
+                  <span className="flex gap-0.5">
+                    <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Print" onClick={() => printVoucher(v, company, { copies: copyList })}><Printer className="h-4 w-4" /></button>
+                    {v.status !== "cancelled" && <>
+                      <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Edit" onClick={() => startEdit(v)}><Pencil className="h-4 w-4" /></button>
+                      <button className="rounded-lg p-2 hover:bg-red-50 dark:hover:bg-[#2D0A0A]" title="Cancel voucher" onClick={() => cancel(v)}><Ban className="h-4 w-4 text-red-600" /></button>
+                    </>}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block dark:border-[#1F2533]">
             <table className="w-full text-[13px]">
               <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-[#141925]">
                 <tr><th className="px-3 py-2">Voucher</th><th className="px-3 py-2">Date</th><th className="px-3 py-2">Debit account head</th><th className="px-3 py-2">Details</th><th className="px-3 py-2">Paid by</th><th className="px-3 py-2 text-right">Payable</th><th className="px-3 py-2"></th></tr>
@@ -234,7 +264,7 @@ export default function VouchersPage() {
               </tbody>
             </table>
           </div>
-        )}
+        </>)}
     </div>
   );
 }
