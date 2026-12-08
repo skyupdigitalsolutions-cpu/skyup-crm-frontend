@@ -35,6 +35,12 @@ const NO_CACHE = [
   "/whatsapp/conversations",
   // Finance Dashboard — money data must always be fresh after a save
   "/finance",
+  // Quotations — after Save / edit / status change / lead link / delete the
+  // page re-loads the list, and the cache handed back the OLD list for 30 s:
+  // a saved quotation looked missing (people saved it again), edits and new
+  // statuses didn't show, totals were stale, and a changed number prefix or
+  // letterhead (settings) kept showing the old one.
+  "/quotations",
   // AI Intelligence status is live (pending → processing → done); a cached copy would keep showing "in progress"
   "/ai-analysis",
   // Screenshot reading is live too (pending → done), and the Lead Journey timeline shows it
