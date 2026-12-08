@@ -47,3 +47,9 @@ export const updateCredential = (id, body) => unwrap(financeApi.put(`/hr/credent
 export const deleteCredential = (id) => unwrap(financeApi.delete(`/hr/credentials/${id}`));
 export const revealCredential = (id, field) => unwrap(financeApi.post(`/hr/credentials/${id}/reveal`, { field }));
 export const credentialLog    = (id) => unwrap(financeApi.get(`/hr/credentials/${id}/log`));
+
+// Project management link (Skyup only; status.enabled is false elsewhere)
+export const pmStatus     = () => unwrap(financeApi.get("/hr/pm/status"));
+export const pmSync       = () => unwrap(financeApi.post("/hr/pm/sync"));
+export const pmAttendance = (employee, month) => unwrap(financeApi.get("/hr/pm/attendance", { params: { employee, month } }));
+export const pmClients    = (q) => unwrap(financeApi.get("/hr/pm/clients", { params: { q } }));
