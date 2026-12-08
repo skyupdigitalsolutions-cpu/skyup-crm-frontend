@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { Plus, Pencil, Trash2, X, Loader2, Search, Receipt, Laptop, Wrench } from "lucide-react";
 import { listEmployees, createEmployee, updateEmployee, deleteEmployee } from "./hrApi";
+import PmSyncBar from "./PmSyncBar";
 
 const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] outline-none focus:border-emerald-500 dark:border-[#2A3040] dark:bg-[#141925] dark:text-slate-100";
 const btnPrimary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50";
@@ -17,7 +18,7 @@ function Field({ label, children }) {
 function EmployeeForm({ initial, onClose, onSaved }) {
   const [f, setF] = useState(() => ({
     name: "", employeeCode: "", designation: "", department: "", email: "", phone: "",
-    dob: "", dateOfJoining: "", bankName: "", bankAcNo: "",
+    dob: "", dateOfJoining: "", bankName: "", bankAcNo: "", ifsc: "", pan: "", uan: "", esic: "",
     assets: [], tools: [], ...(initial || {}),
     dob: initial?.dob ? String(initial.dob).slice(0, 10) : "",
     dateOfJoining: initial?.dateOfJoining ? String(initial.dateOfJoining).slice(0, 10) : "",
@@ -47,6 +48,11 @@ function EmployeeForm({ initial, onClose, onSaved }) {
           <h3 className="text-[15px] font-semibold">{initial?._id ? "Edit employee" : "New employee"}</h3>
           <button onClick={onClose} className="rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-[#1A2030]"><X className="h-4 w-4" /></button>
         </div>
+        {initial?.pmUserId && (
+          <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-[12px] text-sky-800 dark:bg-sky-950/30 dark:text-sky-200">
+            Linked to project management. Name, code, designation, department, contact, dates and bank / ID details are refreshed from there on every sync — change them in project management. Assets and tools are kept here.
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Full name *"><input className={inputCls} value={f.name} onChange={(e) => set("name", e.target.value)} /></Field>
           <Field label="Employee code"><input className={inputCls} value={f.employeeCode} onChange={(e) => set("employeeCode", e.target.value)} /></Field>
@@ -58,6 +64,10 @@ function EmployeeForm({ initial, onClose, onSaved }) {
           <Field label="Date of joining"><input type="date" className={inputCls} value={f.dateOfJoining} onChange={(e) => set("dateOfJoining", e.target.value)} /></Field>
           <Field label="Bank name"><input className={inputCls} value={f.bankName} onChange={(e) => set("bankName", e.target.value)} /></Field>
           <Field label="Bank A/C no."><input className={inputCls} value={f.bankAcNo} onChange={(e) => set("bankAcNo", e.target.value)} /></Field>
+          <Field label="IFSC"><input className={inputCls} value={f.ifsc} onChange={(e) => set("ifsc", e.target.value.toUpperCase())} /></Field>
+          <Field label="PAN"><input className={inputCls} value={f.pan} onChange={(e) => set("pan", e.target.value.toUpperCase())} /></Field>
+          <Field label="UAN (PF)"><input className={inputCls} value={f.uan} onChange={(e) => set("uan", e.target.value)} /></Field>
+          <Field label="ESIC no."><input className={inputCls} value={f.esic} onChange={(e) => set("esic", e.target.value)} /></Field>
         </div>
 
         <div className="mt-4">
@@ -115,6 +125,7 @@ export default function EmployeesPage({ onGenerateSalary }) {
 
   return (
     <div>
+      <PmSyncBar onSynced={load} what="employees (HR & bank details) and their attendance" />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[180px]">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
@@ -131,7 +142,8 @@ export default function EmployeesPage({ onGenerateSalary }) {
               <div key={e._id} className={`rounded-xl border p-3.5 ${e.active === false ? "opacity-60" : ""} border-slate-200 bg-white dark:border-[#1F2533] dark:bg-[#0F141E]`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-[14px] font-semibold">{e.name}{e.active === false ? " (inactive)" : ""}</p>
+                    <p className="truncate text-[14px] font-semibold">{e.name}{e.active === false ? " (inactive)" : ""}
+                      {e.pmUserId && <span title="Synced from project management" className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 align-middle text-[10px] font-bold text-sky-700 dark:bg-sky-950 dark:text-sky-300">PM</span>}</p>
                     <p className="truncate text-[12px] text-slate-500">{[e.designation, e.department].filter(Boolean).join(" · ") || "—"}</p>
                   </div>
                   <div className="flex gap-1">
