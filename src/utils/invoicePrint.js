@@ -84,7 +84,7 @@ export function printInvoice({ invoice: inv, seller = {} }, win = null) {
       <h1>INVOICE</h1>
       <table class="meta">
         <tr><td class="muted">Invoice no.</td><td><b>${esc(inv.invoiceNumber)}</b></td></tr>
-        <tr><td class="muted">Date</td><td>${esc(day(inv.createdAt || inv.conversionDate))}</td></tr>
+        <tr><td class="muted">Date</td><td>${esc(day(inv.invoiceDate || inv.createdAt || inv.conversionDate))}</td></tr>
         ${q?.number ? `<tr><td class="muted">Quotation ref.</td><td>${esc(q.number)}</td></tr>` : ""}
       </table>
       ${status ? `<div style="text-align:right"><span class="stamp ${status === "PAID" ? "" : "partial"}">${status}</span></div>` : ""}
