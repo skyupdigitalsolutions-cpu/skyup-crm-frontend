@@ -124,6 +124,16 @@ function draftQuotation(form, totals, extra = {}) {
   };
 }
 
+// "2 weeks" + "3 weeks" → "5 weeks" when every phase uses the same unit; otherwise "" (type it).
+function timelineTotal(list) {
+  const parts = (list || []).map((t) => /^\s*(\d+(?:\.\d+)?)\s*(day|week|month)s?\b/i.exec(String(t.duration || "")));
+  if (!parts.length || parts.some((m) => !m)) return "";
+  const unit = parts[0][2].toLowerCase();
+  if (parts.some((m) => m[2].toLowerCase() !== unit)) return "";
+  const n = parts.reduce((a, m) => a + Number(m[1]), 0);
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
 // ── small UI pieces ─────────────────────────────────────────────────────────
 const inp = "w-full px-3 py-2 rounded-lg border border-[#E4E7EF] dark:border-[#262A38] bg-white dark:bg-[#13161E] text-[13px] text-[#0F1117] dark:text-[#F0F2FA] placeholder:text-[#B0B6C6] dark:placeholder:text-[#5B6278] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 transition";
 const lbl = "block text-[11.5px] font-semibold text-[#4B5168] dark:text-[#9DA3BB] mb-1";
@@ -872,7 +882,10 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
 
               {leadBar}
 
-              {!isPage && (templates.length > 0 || designs.length > 0) && (
+              {/* FIX: this picker only existed in the pop-up maker, which nothing opens any more
+                  (the lead rows' Quote buttons were removed) — so on the Quotations page nobody could
+                  start from a template or pick a design. Shown in both now. */}
+              {(templates.length > 0 || designs.length > 0) && (
                 <div className="flex flex-wrap items-end gap-3 rounded-xl bg-[#F8F9FC] dark:bg-[#13161E] border border-[#E4E7EF] dark:border-[#262A38] p-3">
                   {templates.length > 0 && (
                     <div className="flex-1 min-w-[220px]">
@@ -1024,7 +1037,7 @@ export default function QuotationModal({ lead: leadProp = null, isSuperAdmin = f
                       <button className={linkBtn} onClick={() => set("highlights", [
                         { label: "Project investment", value: money(totals.grand, cur).replace(/\.00$/, ""), note: Number(form.gstPercent) ? `Incl. ${form.gstPercent}% GST` : "" },
                         ...(totals.recurringByPeriod[0] ? [{ label: `${totals.recurringByPeriod[0].period} retainer`, value: money(totals.recurringByPeriod[0].total, cur).replace(/\.00$/, ""), note: Number(form.gstPercent) ? "Incl. GST" : "" }] : []),
-                        { label: "Delivery timeline", value: "", note: "" },
+                        { label: "Delivery timeline", value: timelineTotal(form.timeline), note: "" },
                       ])}>Fill from totals</button>
                     )}
                   </div>
