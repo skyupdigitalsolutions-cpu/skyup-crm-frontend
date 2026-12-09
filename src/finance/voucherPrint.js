@@ -2,8 +2,8 @@
 // paper voucher book (A5): logo + office address + GST, "PAYMENT VOUCHER",
 // Date / Voucher No., Debit Account Head, Date | Details of expenditure | Rs. | Ps.,
 // TOTAL / LESS TDS % / PAYABLE TOTAL, RUPEES (in words), CASH / Cheque No. /
-// Online Payment, and the Particulars block — left BLANK for names and
-// signatures by hand.
+// Online Payment, and the Particulars block (Prepared by / Authorised: POOJA;
+// "Amount received by" and signatures blank, by hand).
 import { SKYUP_LOGO, isSkyupCompany } from "../assets/skyupLogo";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -12,20 +12,39 @@ const ps = (n) => String(Math.round((Number(n) || 0) * 100) % 100).padStart(2, "
 const d2 = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Kolkata" }) : "");
 const MIN_ROWS = 7;   // the paper voucher has 7 ruled rows above TOTAL
 
+// "Rupees One Thousand Only" → "One Thousand Rupees Only", the way the book is written.
+function wordsLine(raw) {
+  const w = String(raw || "").replace(/^\s*rupees\s+/i, "").replace(/\s+only\s*$/i, "").trim();
+  if (!w) return "";
+  const m = w.match(/^(.*)\s+and\s+(.+\s+Paise)$/i);
+  return m ? `${m[1]} Rupees and ${m[2]} Only` : `${w} Rupees Only`;
+}
+
 function payLine(v) {
   if (v.paymentMode === "cheque") return `Cheque No. ${esc(v.paymentRef)}`;
-  if (v.paymentMode === "online") return `Online Payment${v.paymentRef ? ` — ${esc(v.paymentRef)}` : ""}`;
+  // Printed as typed, e.g. "UPI - 628399457014" (the label already says Online Payment).
+  if (v.paymentMode === "online") return v.paymentRef ? esc(v.paymentRef) : "Online";
   return "Cash";
 }
 
-// Exactly the paper layout. Only the blanks are filled in; nothing is added.
+// The paper layout, with the voucher number in the title bar so each printed
+// voucher can be matched to the register.
+// The same template prints payment receipts: only these words change
+// (v.labels overrides them); size, rows and structure stay identical.
+// Fixed names printed in the Particulars block (signatures stay by hand).
+const PREPARED_BY_NAME = "POOJA";
+const AUTHORISED_BY_NAME = "POOJA";
+
+const VOUCHER_LABELS = { title: "PAYMENT VOUCHER", head: "Debit Account Head", details: "Details of expenditure", final: "PAYABLE TOTAL", prepared: "Voucher Prepared by", doc: "Payment voucher" };
+
 function oneVoucher(v, coIn) {
+  const L = { ...VOUCHER_LABELS, ...(v.labels || {}) };
   // Skyup's vouchers always carry the real Skyup logo (header + watermark).
   const co = isSkyupCompany(coIn) ? { ...coIn, logo: SKYUP_LOGO } : coIn;
   const lines = v.lines || [];
   const blanks = Math.max(0, MIN_ROWS - lines.length);
-  const rows = lines.map((l) => `<tr><td class="c">${esc(d2(l.date))}</td><td>${esc(l.details)}</td><td class="r">${l.amount ? rs(l.amount) : ""}</td><td class="c">${l.amount ? ps(l.amount) : ""}</td></tr>`).join("")
-    + Array.from({ length: blanks }, () => `<tr><td></td><td></td><td></td><td></td></tr>`).join("");
+  const rows = lines.map((l) => `<tr class="data"><td class="c">${esc(d2(l.date))}</td><td>${esc(l.details)}</td><td class="r">${l.amount ? rs(l.amount) : ""}</td><td class="c">${l.amount ? ps(l.amount) : ""}</td></tr>`).join("")
+    + Array.from({ length: blanks }, () => `<tr class="blank"><td></td><td></td><td></td><td></td></tr>`).join("");
   const [addr1, ...addrRest] = String(co.address || "").split("\n").map((x) => x.trim()).filter(Boolean);
   return `
   <section class="v">
@@ -36,30 +55,32 @@ function oneVoucher(v, coIn) {
       ${co.gstin ? `<div class="addr">GST No.: ${esc(co.gstin)}</div>` : ""}
     </header>
     <div class="titlebar">
-      <div></div>
-      <div class="title">PAYMENT VOUCHER</div>
+      <div class="no">No.:<span class="dots">${esc(v.voucherNo || "")}</span></div>
+      <div class="title">${esc(L.title)}</div>
       <div class="date">Date:<span class="dots">${esc(d2(v.voucherDate))}</span></div>
     </div>
-    <div class="head">Debit Account Head<span class="dots">${esc(v.debitAccountHead)}</span></div>
+    <div class="head">${esc(L.head)}<span class="dots">${esc(v.debitAccountHead)}</span></div>
+    <div class="gridwrap">
     <table class="grid">
       <colgroup><col style="width:16%"><col style="width:53%"><col style="width:17%"><col style="width:14%"></colgroup>
-      <thead><tr><th>Date</th><th>Details of expenditure</th><th>Rs.</th><th>Ps.</th></tr></thead>
+      <thead><tr><th>Date</th><th>${esc(L.details)}</th><th>Rs.</th><th>Ps.</th></tr></thead>
       <tbody>${rows}
         <tr><td></td><td class="lbl">TOTAL</td><td class="r">${rs(v.total)}</td><td class="c">${ps(v.total)}</td></tr>
         <tr><td></td><td class="lbl">LESS TDS ${Number(v.tdsPercent) ? `${esc(v.tdsPercent)} ` : ""}%</td><td class="r">${v.tdsAmount ? rs(v.tdsAmount) : ""}</td><td class="c">${v.tdsAmount ? ps(v.tdsAmount) : ""}</td></tr>
-        <tr><td></td><td class="lbl">PAYABLE TOTAL</td><td class="r">${rs(v.payableTotal)}</td><td class="c">${ps(v.payableTotal)}</td></tr>
+        <tr><td></td><td class="lbl">${esc(L.final)}</td><td class="r">${rs(v.payableTotal)}</td><td class="c">${ps(v.payableTotal)}</td></tr>
       </tbody>
     </table>
+    </div>
     <div class="box">
-      <div class="ln">RUPEES<span class="dots">${esc(v.amountInWords)}</span></div>
+      <div class="ln">RUPEES<span class="dots">${esc(wordsLine(v.amountInWords))}</span></div>
       <div class="ln">CASH/Cheque No./ Online Payment :<span class="dots">${payLine(v)}</span></div>
     </div>
     <table class="sig">
       <colgroup><col style="width:28%"><col style="width:41%"><col style="width:31%"></colgroup>
       <tr><th class="l">Particulars</th><th>Name</th><th>Signature</th></tr>
       <tr><td>Amount received by</td><td></td><td></td></tr>
-      <tr><td>Voucher Prepared by</td><td></td><td></td></tr>
-      <tr><td>Authorised Person</td><td></td><td></td></tr>
+      <tr><td>${esc(L.prepared)}</td><td class="nm">${esc(PREPARED_BY_NAME)}</td><td></td></tr>
+      <tr><td>Authorised Person</td><td class="nm">${esc(AUTHORISED_BY_NAME)}</td><td></td></tr>
     </table>
     ${v.status === "cancelled" ? `<div class="stamp">CANCELLED</div>` : ""}
   </section>`;
@@ -68,7 +89,7 @@ function oneVoucher(v, coIn) {
 // copies: how many identical copies to print (the book's carbon copy has no label)
 export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, paper = "A5" } = {}) {
   const pages = copies.map(() => oneVoucher(v, co)).join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Payment voucher</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${String(({ ...VOUCHER_LABELS, ...(v.labels || {}) }).doc).replace(/[<>&]/g, "")}</title>
 <style>
   @page { size: ${paper}; margin: 7mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -76,7 +97,7 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   .v { position: relative; border: 1.2px solid #222; padding: 9px 0 0; break-after: page; page-break-after: always; overflow: hidden; }
   .v:last-child { break-after: auto; page-break-after: auto; }
   .wm { position: absolute; left: 50%; top: 50%; width: 56%; transform: translate(-50%, -50%); opacity: .08; filter: grayscale(1); z-index: 0; pointer-events: none; }
-  .v > header, .v > .titlebar, .v > .head, .v > table, .v > .box { position: relative; z-index: 1; }
+  .v > header, .v > .titlebar, .v > .head, .v > table, .v > .box, .v > .gridwrap { position: relative; z-index: 1; }
   header { text-align: center; font-family: Arial, Helvetica, sans-serif; padding: 0 12px; }
   .logo { height: 12.5mm; max-width: 70mm; object-fit: contain; display: block; margin: 0 auto 3px; }
   .cname { font-size: 17px; font-weight: 800; }
@@ -85,16 +106,28 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   .title { border: 1.2px solid #222; padding: 1px 7px; font-weight: 700; font-size: 16.5px; letter-spacing: .3px; }
   .date { justify-self: end; display: flex; align-items: baseline; transform: translateY(9px); font-size: 13px; }
   .date .dots { min-width: 105px; }
+  .no { justify-self: start; display: flex; align-items: baseline; transform: translateY(9px); font-size: 13px; white-space: nowrap; }
+  .no .dots { min-width: 90px; }
   .dots { display: inline-block; border-bottom: 1.2px dotted #333; padding: 0 3px 0 4px; line-height: 1.25; }
   .head { display: flex; align-items: baseline; margin: 7mm 12px 3mm; font-size: 13px; }
   .head .dots { width: 74%; }
   table { width: 100%; border-collapse: collapse; }
-  .grid { border-top: 1px solid #222; }
+  .grid { border-top: 1px solid #222; table-layout: fixed; width: 100%; }
   .grid th, .grid td { border: 1px solid #222; padding: 1px 5px; height: 7.6mm; vertical-align: middle; }
   .grid th { font-weight: 400; font-size: 13px; height: 6.8mm; }
   .grid tr > :first-child { border-left: 0; } .grid tr > :last-child { border-right: 0; }
   .grid td.lbl { padding-left: 29%; text-align: left; white-space: nowrap; font-size: 12.5px; }   /* 29% of the table = 55% into the Details column, as printed */
   .r { text-align: right; } .c { text-align: center; }
+  .grid td { word-break: break-word; }
+  .grid tr.data td:nth-child(2), .grid tr.cont td:nth-child(2) { white-space: nowrap; overflow: hidden; }
+  .v.compact .grid th, .v.compact .grid td { height: 6mm; padding-top: 0; padding-bottom: 0; line-height: 1.15; }
+  .v.compact .head { margin: 4mm 12px 2mm; } .v.compact .box { padding-top: 2.5mm; } .v.compact .ln { margin-bottom: 3mm; }
+  .v.compact .sig td, .v.compact .sig th { height: 7.5mm; }
+  .v.tight .grid th, .v.tight .grid td { height: 4.8mm; font-size: 11.5px; line-height: 1.1; }
+  .v.tight .logo { height: 10mm; } .v.tight .addr { font-size: 11px; }
+  .gridwrap { position: relative; z-index: 1; }
+  .sig td.nm { text-align: center; letter-spacing: .5px; }
+
   .box { border-top: 1px solid #222; padding: 4mm 12px 0.5mm; font-size: 13px; }
   .ln { display: flex; align-items: baseline; margin: 0 0 4.5mm; white-space: nowrap; }
   .ln .dots { flex: 1; white-space: normal; margin-left: 2px; }
@@ -109,7 +142,79 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
 </style></head><body>
   ${preview ? `<div class="pv"><b>Preview — not saved yet.</b> This banner doesn't print.</div>` : ""}
   ${pages}
-  ${preview ? "" : `<script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); };</script>`}
+  <script>
+    // Keep every voucher on ONE page: a long description uses up empty ruled
+    // rows (as handwriting does in the book); if it is still too tall the rows
+    // get tighter; if even that is too tall (many lines) it prints on A4.
+    (function(){
+      function mm(n){ var d = document.createElement("div"); d.style.height = n + "mm"; d.style.position = "absolute"; document.body.appendChild(d); var h = d.getBoundingClientRect().height; d.remove(); return h; }
+      function fit(limit){ var ok = true; document.querySelectorAll("section.v").forEach(function(v){
+        var blanks = v.querySelectorAll("tr.blank"), i = blanks.length - 1;
+        while (v.getBoundingClientRect().height > limit && i >= 0) { blanks[i].remove(); i--; }
+        if (v.getBoundingClientRect().height > limit) { v.classList.add("compact"); }
+        if (v.getBoundingClientRect().height > limit && v.querySelectorAll(".grid tbody tr").length > 20) { v.classList.add("tight"); }
+        if (v.getBoundingClientRect().height > limit) ok = false;
+      }); return ok; }
+      // A description too long for one ruled row carries on in the rows below
+      // (like writing in the book) instead of making its row taller. Each
+      // carried-over line takes the place of an empty row.
+      function splitRows(){
+        var ctx = document.createElement("canvas").getContext("2d");
+        document.querySelectorAll("section.v table.grid tr.data").forEach(function(tr){
+          var td = tr.children[1], text = (td.textContent || "").replace(/\\s+/g, " ").trim();
+          if (!text) return;
+          var cs = getComputedStyle(td);
+          var avail = td.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+          ctx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+          var base = parseFloat(cs.fontSize), MIN = 0.85;   // shrink at most to 85% before wrapping
+          var font = function (px) { return cs.fontStyle + " " + cs.fontWeight + " " + px + "px " + cs.fontFamily; };
+          var width = function (t, px) { ctx.font = font(px || base); return ctx.measureText(t).width; };
+          var fits = function (t) { return width(t) <= avail; };
+          // Text in brackets — the "(Being …)" narration — always starts its own row.
+          var parts = text.split(/\\s+(?=\\()/).filter(Boolean);
+          var out = [];                                   // [{ t, px }]
+          parts.forEach(function (part) {
+            if (fits(part)) { out.push({ t: part }); return; }
+            var need = width(part);                       // a little too long: set it slightly smaller
+            if (avail / need >= MIN) { out.push({ t: part, px: Math.floor(base * avail / need * 10) / 10 }); return; }
+            var cur = "";                                 // much longer: carry on word by word
+            part.split(" ").forEach(function (w) {
+              var t = cur ? cur + " " + w : w;
+              if (fits(t)) { cur = t; return; }
+              if (cur) out.push({ t: cur });
+              while (!fits(w) && w.length > 1) {          // a single very long word: break it
+                var n = w.length; while (n > 1 && !fits(w.slice(0, n))) n--;
+                out.push({ t: w.slice(0, n) }); w = w.slice(n);
+              }
+              cur = w;
+            });
+            if (cur) out.push({ t: cur });
+          });
+          var put = function (cell, line) { cell.textContent = line.t; if (line.px) cell.style.fontSize = line.px + "px"; };
+          if (out.length === 1) { if (out[0].px) put(td, out[0]); return; }
+          if (!out.length) return;
+          put(td, out[0]);
+          var after = tr, body = tr.parentNode;
+          for (var i = 1; i < out.length; i++) {
+            var n = document.createElement("tr"); n.className = "cont";
+            n.innerHTML = "<td></td><td></td><td></td><td></td>"; put(n.children[1], out[i]);
+            body.insertBefore(n, after.nextSibling); after = n;
+            var blank = body.querySelector("tr.blank"); if (blank) blank.remove();
+          }
+        });
+      }
+      function run(){
+        splitRows();
+        if (!fit(mm(${paper === "A5" ? 196 : 283}) - 4) && ${paper === "A5" ? "true" : "false"}) {
+          var st = document.createElement("style"); st.textContent = "@page { size: A4; margin: 10mm; } @media screen { .v { max-width: 190mm; } }"; document.head.appendChild(st);
+          document.querySelectorAll("section.v").forEach(function(v){ v.classList.remove("compact", "tight"); });
+          fit(mm(277) - 4);
+        }
+        ${preview ? "" : "setTimeout(function(){ window.print(); }, 300);"}
+      }
+      if (document.readyState === "complete") run(); else window.addEventListener("load", run);
+    })();
+  </script>
 </body></html>`;
 }
 
