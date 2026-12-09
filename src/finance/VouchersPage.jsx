@@ -1,225 +1,270 @@
-// src/finance/voucherPrint.js — prints a payment voucher laid out like the
-// paper voucher book (A5): logo + office address + GST, "PAYMENT VOUCHER",
-// Date / Voucher No., Debit Account Head, Date | Details of expenditure | Rs. | Ps.,
-// TOTAL / LESS TDS % / PAYABLE TOTAL, RUPEES (in words), CASH / Cheque No. /
-// Online Payment, and the Particulars block (Prepared by / Authorised: POOJA;
-// "Amount received by" and signatures blank, by hand).
-import { SKYUP_LOGO, isSkyupCompany } from "../assets/skyupLogo";
+// src/finance/VouchersPage.jsx — Finance Dashboard → Payment vouchers.
+// Fill in date, debit account head, expense lines, TDS % and payment mode; the
+// software works out total, TDS, payable total and amount in words, numbers the
+// voucher (PV/2026-27/0001) and prints it like the paper voucher book. The
+// Particulars block (received by / prepared by / authorised) prints blank for
+// names and signatures by hand.
+import { useEffect, useMemo, useState } from "react";
+import toast from "react-hot-toast";
+import { Plus, Trash2, Loader2, Printer, Eye, Pencil, Ban, Search, X, FileText } from "lucide-react";
+import { listVouchers, createVoucher, updateVoucher, cancelVoucher, getCompanyDetails } from "./hrApi";
+import { printVoucher } from "./voucherPrint";
+import { amountInWords } from "../utils/amountInWords";
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const rs = (n) => Math.floor(Math.round((Number(n) || 0) * 100) / 100).toLocaleString("en-IN");
-const ps = (n) => String(Math.round((Number(n) || 0) * 100) % 100).padStart(2, "0");
-const d2 = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Kolkata" }) : "");
-const MIN_ROWS = 7;   // the paper voucher has 7 ruled rows above TOTAL
+const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] outline-none focus:border-emerald-500 dark:border-[#2A3040] dark:bg-[#141925] dark:text-slate-100";
+const btnPrimary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50";
+const btnGhost = "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-[13px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#2A3040] dark:text-slate-200 dark:hover:bg-[#1A2030]";
+const lbl = "mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500";
+const r2 = (n) => Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
+const inr = (n) => "₹" + r2(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const today = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+const toDay = (d) => (d ? new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 10) : "");
+const fmtDay = (d) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+const errMsg = (e, f) => e?.response?.data?.message || f;
 
-// "Rupees One Thousand Only" → "One Thousand Rupees Only", the way the book is written.
-function wordsLine(raw) {
-  const w = String(raw || "").replace(/^\s*rupees\s+/i, "").replace(/\s+only\s*$/i, "").trim();
-  if (!w) return "";
-  const m = w.match(/^(.*)\s+and\s+(.+\s+Paise)$/i);
-  return m ? `${m[1]} Rupees and ${m[2]} Only` : `${w} Rupees Only`;
+const DEFAULT_HEADS = ["Office Expenses", "Salary", "Professional Tax Returns Employer", "GST Payment", "TDS Payment", "Rent", "Electricity", "Internet & Phone", "Travel & Conveyance", "Printing & Stationery",
+  "Marketing & Advertising", "Vendor / Freelancer Payment", "Software & Subscriptions", "Repairs & Maintenance", "Staff Welfare", "Petty Cash", "Professional Fees"];
+const MODES = [["cash", "Cash"], ["cheque", "Cheque"], ["online", "Online payment"]];
+
+const emptyLine = (date) => ({ date: date || today(), details: "", amount: "" });
+const blankForm = () => ({ voucherDate: today(), debitAccountHead: "", paidTo: "", lines: [emptyLine(), emptyLine()], tdsPercent: 0, paymentMode: "cash", paymentRef: "" });
+const formFrom = (v) => ({
+  voucherDate: toDay(v.voucherDate), debitAccountHead: v.debitAccountHead || "", paidTo: v.paidTo || "",
+  lines: (v.lines || []).map((l) => ({ date: toDay(l.date), details: l.details, amount: l.amount })),
+  tdsPercent: v.tdsPercent || 0, paymentMode: v.paymentMode || "cash", paymentRef: v.paymentRef || "",
+});
+
+// Same maths as the backend (financeVoucherController.voucherFrom).
+function totalsOf(f) {
+  const lines = f.lines.filter((l) => String(l.details).trim() || Number(l.amount));
+  const total = r2(lines.reduce((a, l) => a + r2(Math.max(0, Number(l.amount) || 0)), 0));
+  const tdsPercent = Math.min(100, Math.max(0, Number(f.tdsPercent) || 0));
+  const tdsAmount = r2(total * tdsPercent / 100);
+  const payableTotal = r2(total - tdsAmount);
+  return { lines, total, tdsPercent, tdsAmount, payableTotal, amountInWords: amountInWords(payableTotal) };
 }
 
-function payLine(v) {
-  if (v.paymentMode === "cheque") return `Cheque No. ${esc(v.paymentRef)}`;
-  // Printed as typed, e.g. "UPI - 628399457014" (the label already says Online Payment).
-  if (v.paymentMode === "online") return v.paymentRef ? esc(v.paymentRef) : "Online";
-  return "Cash";
-}
+export default function VouchersPage() {
+  const [data, setData] = useState(null);
+  const [company, setCompany] = useState({});
+  const [filters, setFilters] = useState({ search: "", from: "", to: "" });
+  const [editing, setEditing] = useState(null);   // null | "new" | voucher
+  const [form, setForm] = useState(blankForm);
+  const [busy, setBusy] = useState(false);
+  const [copies, setCopies] = useState("one");    // "one" | "two" (Original + Duplicate)
 
-// The paper layout, with the voucher number in the title bar so each printed
-// voucher can be matched to the register.
-// The same template prints payment receipts: only these words change
-// (v.labels overrides them); size, rows and structure stay identical.
-// Fixed names printed in the Particulars block (signatures stay by hand).
-const PREPARED_BY_NAME = "POOJA";
-const AUTHORISED_BY_NAME = "POOJA";
+  const load = async () => {
+    try { setData(await listVouchers(Object.fromEntries(Object.entries(filters).filter(([, v]) => v)))); }
+    catch (e) { setData({ vouchers: [], heads: [], summary: { count: 0, payable: 0 } }); toast.error(errMsg(e, "Could not load vouchers.")); }
+  };
+  // Search filters as you type (debounced); clearing it shows every voucher again.
+  useEffect(() => {
+    const t = setTimeout(load, filters.search ? 350 : 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.from, filters.to, filters.search]);
+  useEffect(() => { getCompanyDetails().then(setCompany).catch(() => {}); }, []);
 
-const VOUCHER_LABELS = { title: "PAYMENT VOUCHER", head: "Debit Account Head", details: "Details of expenditure", final: "PAYABLE TOTAL", prepared: "Voucher Prepared by", doc: "Payment voucher" };
+  const t = useMemo(() => totalsOf(form), [form]);
+  const heads = useMemo(() => [...new Set([...(data?.heads || []), ...DEFAULT_HEADS])], [data]);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setLine = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
+  const copyList = copies === "two" ? ["", ""] : [""];
 
-function oneVoucher(v, coIn) {
-  const L = { ...VOUCHER_LABELS, ...(v.labels || {}) };
-  // Skyup's vouchers always carry the real Skyup logo (header + watermark).
-  const co = isSkyupCompany(coIn) ? { ...coIn, logo: SKYUP_LOGO } : coIn;
-  const lines = v.lines || [];
-  const blanks = Math.max(0, MIN_ROWS - lines.length);
-  const rows = lines.map((l) => `<tr class="data"><td class="c">${esc(d2(l.date))}</td><td>${esc(l.details)}</td><td class="r">${l.amount ? rs(l.amount) : ""}</td><td class="c">${l.amount ? ps(l.amount) : ""}</td></tr>`).join("")
-    + Array.from({ length: blanks }, () => `<tr class="blank"><td></td><td></td><td></td><td></td></tr>`).join("");
-  const [addr1, ...addrRest] = String(co.address || "").split("\n").map((x) => x.trim()).filter(Boolean);
-  return `
-  <section class="v">
-    ${co.logo ? `<img class="wm" src="${esc(co.logo)}" alt="">` : ""}
-    <header>
-      ${co.logo ? `<img class="logo" src="${esc(co.logo)}" alt="">` : `<div class="cname">${esc(co.name)}</div>`}
-      ${addr1 ? `<div class="addr"><b>Office Address:</b> ${esc(addr1)}${addrRest.map((x) => `<br>${esc(x)}`).join("")}</div>` : ""}
-      ${co.gstin ? `<div class="addr">GST No.: ${esc(co.gstin)}</div>` : ""}
-    </header>
-    <div class="titlebar">
-      <div class="no">No.:<span class="dots">${esc(v.voucherNo || "")}</span></div>
-      <div class="title">${esc(L.title)}</div>
-      <div class="date">Date:<span class="dots">${esc(d2(v.voucherDate))}</span></div>
+  const startNew = () => { setForm(blankForm()); setEditing("new"); };
+  const startEdit = (v) => { setForm(formFrom(v)); setEditing(v); };
+  const close = () => setEditing(null);
+
+  const check = () => {
+    if (!form.debitAccountHead.trim()) return "Enter the debit account head.";
+    if (!t.lines.length) return "Add at least one expense line.";
+    if (t.lines.some((l) => !String(l.details).trim())) return "Every line with an amount needs its details.";
+    if (!(t.total > 0)) return "The total must be more than zero.";
+    if (form.paymentMode === "cheque" && !form.paymentRef.trim()) return "Enter the cheque number.";
+    if (form.paymentMode === "online" && !form.paymentRef.trim()) return "Enter the online payment reference (UTR / UPI ref).";
+    return "";
+  };
+
+  const preview = () => {
+    const msg = check(); if (msg) { toast.error(msg); return; }
+    printVoucher({ ...form, ...t, voucherNo: editing && editing !== "new" ? editing.voucherNo : "— on save —" }, company, { copies: copyList, preview: true });
+  };
+
+  const save = async (andPrint) => {
+    const msg = check(); if (msg) { toast.error(msg); return; }
+    const win = andPrint ? window.open("", "_blank") : null;
+    setBusy(true);
+    try {
+      const body = { ...form, lines: t.lines.map((l) => ({ date: l.date || form.voucherDate, details: String(l.details).trim(), amount: Number(l.amount) || 0 })) };
+      const { voucher } = editing === "new" ? await createVoucher(body) : await updateVoucher(editing._id, body);
+      toast.success(editing === "new" ? `Voucher ${voucher.voucherNo} saved` : `Voucher ${voucher.voucherNo} updated`);
+      if (andPrint) printVoucher(voucher, company, { copies: copyList }, win);
+      close(); load();
+    } catch (e) { win?.close(); toast.error(errMsg(e, "Could not save the voucher.")); }
+    finally { setBusy(false); }
+  };
+
+  const cancel = async (v) => {
+    const reason = window.prompt(`Cancel voucher ${v.voucherNo}? It stays in the register marked CANCELLED.\nReason (optional):`, "");
+    if (reason === null) return;
+    try { await cancelVoucher(v._id, reason); toast.success(`Voucher ${v.voucherNo} cancelled`); load(); }
+    catch (e) { toast.error(errMsg(e, "Could not cancel.")); }
+  };
+
+  // ── form ──
+  if (editing) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-3 flex items-center gap-2">
+          <FileText className="h-5 w-5 text-emerald-600" />
+          <h2 className="flex-1 text-[16px] font-bold">{editing === "new" ? "New payment voucher" : `Edit ${editing.voucherNo}`}</h2>
+          <button className="rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-[#1A2030]" onClick={close} title="Close"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-[#1F2533] dark:bg-[#0F141E]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[160px_1fr_1fr]">
+            <div><label className={lbl}>Date</label><input type="date" className={inputCls} value={form.voucherDate}
+              onChange={(e) => { const d = e.target.value; setForm((f) => ({ ...f, voucherDate: d, lines: f.lines.map((l) => (l.date === f.voucherDate ? { ...l, date: d } : l)) })); }} /></div>
+            <div><label className={lbl}>Debit account head *</label>
+              <input className={inputCls} list="pv-heads" value={form.debitAccountHead} maxLength={120} onChange={(e) => set("debitAccountHead", e.target.value)} placeholder="Office Expenses" />
+              <datalist id="pv-heads">{heads.map((h) => <option key={h} value={h} />)}</datalist></div>
+            <div><label className={lbl}>Paid to <span className="font-normal normal-case">(for your records — not printed)</span></label>
+              <input className={inputCls} value={form.paidTo} maxLength={120} onChange={(e) => set("paidTo", e.target.value)} placeholder="Vendor / person" /></div>
+          </div>
+
+          <div>
+            <label className={lbl}>Details of expenditure</label>
+            <div className="space-y-2">
+              {form.lines.map((l, i) => (
+                <div key={i} className="grid grid-cols-12 items-center gap-2">
+                  <input type="date" className={`${inputCls} col-span-4 sm:col-span-3`} value={l.date} onChange={(e) => setLine(i, { date: e.target.value })} />
+                  <input className={`${inputCls} col-span-8 sm:col-span-6`} value={l.details} maxLength={300} onChange={(e) => setLine(i, { details: e.target.value })} placeholder="e.g. Printer cartridges" />
+                  <input type="number" min="0" step="0.01" className={`${inputCls} col-span-9 text-right sm:col-span-2`} value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} placeholder="0.00" />
+                  <button className="col-span-3 flex justify-center rounded-lg p-2 hover:bg-red-50 disabled:opacity-30 sm:col-span-1 dark:hover:bg-[#2D0A0A]" disabled={form.lines.length === 1}
+                          onClick={() => set("lines", form.lines.filter((_, j) => j !== i))} title="Remove line"><Trash2 className="h-4 w-4 text-red-600" /></button>
+                </div>
+              ))}
+            </div>
+            <button className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-700 hover:underline disabled:opacity-40" disabled={form.lines.length >= 30}
+                    onClick={() => set("lines", [...form.lines, emptyLine(form.voucherDate)])}><Plus className="h-3.5 w-3.5" /> Add line</button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-3">
+              <div><label className={lbl}>Less TDS %</label>
+                <input type="number" min="0" max="100" step="0.01" list="pv-tds" className={inputCls} value={form.tdsPercent} onChange={(e) => set("tdsPercent", e.target.value)} />
+                <datalist id="pv-tds">{[0, 1, 2, 5, 10].map((x) => <option key={x} value={x} />)}</datalist></div>
+              <div><label className={lbl}>Paid by</label>
+                <div className="flex gap-1.5">
+                  {MODES.map(([k, l]) => (
+                    <button key={k} onClick={() => set("paymentMode", k)}
+                            className={`flex-1 rounded-lg border px-2 py-2 text-[12px] font-semibold ${form.paymentMode === k ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300 text-slate-600 dark:border-[#2A3040] dark:text-slate-300"}`}>{l}</button>
+                  ))}
+                </div></div>
+              {form.paymentMode !== "cash" && (
+                <div><label className={lbl}>{form.paymentMode === "cheque" ? "Cheque number *" : "Payment reference (UTR / UPI ref) *"}</label>
+                  <input className={inputCls} value={form.paymentRef} maxLength={120} onChange={(e) => set("paymentRef", e.target.value)} placeholder={form.paymentMode === "cheque" ? "000123" : "UPI - 628399457014"} /></div>
+              )}
+            </div>
+            <div className="self-start rounded-xl bg-slate-50 p-3 text-[13px] dark:bg-[#141925]">
+              <div className="flex justify-between"><span className="text-slate-500">Total</span><span>{inr(t.total)}</span></div>
+              <div className="flex justify-between"><span className="text-slate-500">Less TDS {t.tdsPercent ? `${t.tdsPercent}%` : ""}</span><span className="text-red-600">− {inr(t.tdsAmount)}</span></div>
+              <div className="mt-1 flex justify-between border-t border-slate-200 pt-1.5 text-[15px] font-bold dark:border-[#2A3040]"><span>Payable total</span><span>{inr(t.payableTotal)}</span></div>
+              <p className="mt-2 text-[12px] italic text-slate-500">{t.amountInWords}</p>
+            </div>
+          </div>
+
+          <p className="text-[12px] text-slate-500">The printed voucher shows POOJA as "Voucher prepared by" and "Authorised person"; "Amount received by" and all signatures are left blank to fill by hand.</p>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <select className={`${inputCls} w-auto`} value={copies} onChange={(e) => setCopies(e.target.value)} title="Copies to print">
+            <option value="one">Print 1 copy</option><option value="two">Print 2 copies</option>
+          </select>
+          <div className="ml-auto flex gap-2">
+            <button className={btnGhost} onClick={preview} disabled={busy}><Eye className="h-4 w-4" />Preview</button>
+            <button className={btnGhost} onClick={() => save(false)} disabled={busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Save</button>
+            <button className={btnPrimary} onClick={() => save(true)} disabled={busy}><Printer className="h-4 w-4" />Save &amp; print</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── list ──
+  const list = data?.vouchers;
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input className={`${inputCls} w-60 pl-8`} placeholder="Search no., head, details, ref…" value={filters.search}
+                 onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") load(); }} />
+        </div>
+        <input type="date" className={`${inputCls} w-auto`} value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} title="From" />
+        <input type="date" className={`${inputCls} w-auto`} value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} title="To" />
+        <select className={`${inputCls} w-auto`} value={copies} onChange={(e) => setCopies(e.target.value)} title="Copies to print">
+          <option value="one">1 copy</option><option value="two">2 copies</option>
+        </select>
+        <button className={`${btnPrimary} ml-auto`} onClick={startNew}><Plus className="h-4 w-4" />New voucher</button>
+      </div>
+      {data?.summary && (
+        <p className="mb-2 text-[12px] text-slate-500">{data.summary.count} voucher{data.summary.count === 1 ? "" : "s"} · paid out {inr(data.summary.payable)} (cancelled not counted){data.summary.shown && data.summary.shown < data.summary.count ? ` · showing the latest ${data.summary.shown} — use the dates or search to narrow down` : ""}</p>
+      )}
+      {!list ? <div className="py-10 text-center text-slate-400"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></div>
+        : list.length === 0 ? <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-[13px] text-slate-500 dark:border-[#2A3040]">No vouchers yet. Click "New voucher" to make one.</div>
+        : (<>
+          {/* phones: one card per voucher, actions always in view */}
+          <div className="space-y-2 sm:hidden">
+            {list.map((v) => (
+              <div key={v._id} className={`rounded-xl border border-slate-200 bg-white p-3 text-[13px] dark:border-[#1F2533] dark:bg-[#0F141E] ${v.status === "cancelled" ? "opacity-60" : ""}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold">{v.voucherNo}{v.status === "cancelled" && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">CANCELLED</span>}</p>
+                    <p className="text-[12px] text-slate-500">{fmtDay(v.voucherDate)} · {v.debitAccountHead}</p>
+                  </div>
+                  <p className="whitespace-nowrap font-bold">{inr(v.payableTotal)}</p>
+                </div>
+                <p className="mt-1 line-clamp-2 text-[12px] text-slate-600 dark:text-slate-300">{(v.lines || []).map((l) => l.details).join(", ")}</p>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-[11.5px] capitalize text-slate-500">{v.paymentMode}{v.paymentRef ? ` · ${v.paymentRef}` : ""}{v.tdsAmount > 0 ? ` · TDS ${inr(v.tdsAmount)}` : ""}</span>
+                  <span className="flex gap-0.5">
+                    <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Print" onClick={() => printVoucher(v, company, { copies: copyList })}><Printer className="h-4 w-4" /></button>
+                    {v.status !== "cancelled" && <>
+                      <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Edit" onClick={() => startEdit(v)}><Pencil className="h-4 w-4" /></button>
+                      <button className="rounded-lg p-2 hover:bg-red-50 dark:hover:bg-[#2D0A0A]" title="Cancel voucher" onClick={() => cancel(v)}><Ban className="h-4 w-4 text-red-600" /></button>
+                    </>}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block dark:border-[#1F2533]">
+            <table className="w-full text-[13px]">
+              <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-[#141925]">
+                <tr><th className="px-3 py-2">Voucher</th><th className="px-3 py-2">Date</th><th className="px-3 py-2">Debit account head</th><th className="px-3 py-2">Details</th><th className="px-3 py-2">Paid by</th><th className="px-3 py-2 text-right">Payable</th><th className="px-3 py-2"></th></tr>
+              </thead>
+              <tbody>
+                {list.map((v) => (
+                  <tr key={v._id} className={`border-t border-slate-100 dark:border-[#1F2533] ${v.status === "cancelled" ? "opacity-50" : ""}`}>
+                    <td className="whitespace-nowrap px-3 py-2 font-semibold">{v.voucherNo}{v.status === "cancelled" && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">CANCELLED</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{fmtDay(v.voucherDate)}</td>
+                    <td className="px-3 py-2">{v.debitAccountHead}{v.paidTo && <div className="text-[11px] text-slate-500">to {v.paidTo}</div>}</td>
+                    <td className="max-w-[240px] truncate px-3 py-2 text-slate-600 dark:text-slate-300">{(v.lines || []).map((l) => l.details).join(", ")}</td>
+                    <td className="whitespace-nowrap px-3 py-2 capitalize">{v.paymentMode}{v.paymentRef && <div className="text-[11px] text-slate-500">{v.paymentRef}</div>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-semibold">{inr(v.payableTotal)}{v.tdsAmount > 0 && <div className="text-[11px] font-normal text-slate-500">TDS {inr(v.tdsAmount)}</div>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right">
+                      <button className="rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Print" onClick={() => printVoucher(v, company, { copies: copyList })}><Printer className="h-4 w-4" /></button>
+                      {v.status !== "cancelled" && <>
+                        <button className="rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Edit" onClick={() => startEdit(v)}><Pencil className="h-4 w-4" /></button>
+                        <button className="rounded-lg p-1.5 hover:bg-red-50 dark:hover:bg-[#2D0A0A]" title="Cancel voucher" onClick={() => cancel(v)}><Ban className="h-4 w-4 text-red-600" /></button>
+                      </>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>)}
     </div>
-    <div class="head">${esc(L.head)}<span class="dots">${esc(v.debitAccountHead)}</span></div>
-    <div class="gridwrap">
-    <table class="grid">
-      <colgroup><col style="width:16%"><col style="width:53%"><col style="width:17%"><col style="width:14%"></colgroup>
-      <thead><tr><th>Date</th><th>${esc(L.details)}</th><th>Rs.</th><th>Ps.</th></tr></thead>
-      <tbody>${rows}
-        <tr><td></td><td class="lbl">TOTAL</td><td class="r">${rs(v.total)}</td><td class="c">${ps(v.total)}</td></tr>
-        <tr><td></td><td class="lbl">LESS TDS ${Number(v.tdsPercent) ? `${esc(v.tdsPercent)} ` : ""}%</td><td class="r">${v.tdsAmount ? rs(v.tdsAmount) : ""}</td><td class="c">${v.tdsAmount ? ps(v.tdsAmount) : ""}</td></tr>
-        <tr><td></td><td class="lbl">${esc(L.final)}</td><td class="r">${rs(v.payableTotal)}</td><td class="c">${ps(v.payableTotal)}</td></tr>
-      </tbody>
-    </table>
-    </div>
-    <div class="box">
-      <div class="ln">RUPEES<span class="dots">${esc(wordsLine(v.amountInWords))}</span></div>
-      <div class="ln">CASH/Cheque No./ Online Payment :<span class="dots">${payLine(v)}</span></div>
-    </div>
-    <table class="sig">
-      <colgroup><col style="width:28%"><col style="width:41%"><col style="width:31%"></colgroup>
-      <tr><th class="l">Particulars</th><th>Name</th><th>Signature</th></tr>
-      <tr><td>Amount received by</td><td></td><td></td></tr>
-      <tr><td>${esc(L.prepared)}</td><td class="nm">${esc(PREPARED_BY_NAME)}</td><td></td></tr>
-      <tr><td>Authorised Person</td><td class="nm">${esc(AUTHORISED_BY_NAME)}</td><td></td></tr>
-    </table>
-    ${v.status === "cancelled" ? `<div class="stamp">CANCELLED</div>` : ""}
-  </section>`;
-}
-
-// copies: how many identical copies to print (the book's carbon copy has no label)
-export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, paper = "A5" } = {}) {
-  const pages = copies.map(() => oneVoucher(v, co)).join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${String(({ ...VOUCHER_LABELS, ...(v.labels || {}) }).doc).replace(/[<>&]/g, "")}</title>
-<style>
-  @page { size: ${paper}; margin: 7mm; }
-  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { margin: 0; font-family: "Times New Roman", Times, serif; color: #111; font-size: 12.5px; }
-  .v { position: relative; border: 1.2px solid #222; padding: 9px 0 0; break-after: page; page-break-after: always; overflow: hidden; }
-  .v:last-child { break-after: auto; page-break-after: auto; }
-  .wm { position: absolute; left: 50%; top: 50%; width: 56%; transform: translate(-50%, -50%); opacity: .08; filter: grayscale(1); z-index: 0; pointer-events: none; }
-  .v > header, .v > .titlebar, .v > .head, .v > table, .v > .box, .v > .gridwrap { position: relative; z-index: 1; }
-  header { text-align: center; font-family: Arial, Helvetica, sans-serif; padding: 0 12px; }
-  .logo { height: 12.5mm; max-width: 70mm; object-fit: contain; display: block; margin: 0 auto 3px; }
-  .cname { font-size: 17px; font-weight: 800; }
-  .addr { font-size: 12.3px; line-height: 1.3; }
-  .titlebar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; margin: 5px 12px 0; }
-  .title { border: 1.2px solid #222; padding: 1px 7px; font-weight: 700; font-size: 16.5px; letter-spacing: .3px; }
-  .date { justify-self: end; display: flex; align-items: baseline; transform: translateY(9px); font-size: 13px; }
-  .date .dots { min-width: 105px; }
-  .no { justify-self: start; display: flex; align-items: baseline; transform: translateY(9px); font-size: 13px; white-space: nowrap; }
-  .no .dots { min-width: 90px; }
-  .dots { display: inline-block; border-bottom: 1.2px dotted #333; padding: 0 3px 0 4px; line-height: 1.25; }
-  .head { display: flex; align-items: baseline; margin: 7mm 12px 3mm; font-size: 13px; }
-  .head .dots { width: 74%; }
-  table { width: 100%; border-collapse: collapse; }
-  .grid { border-top: 1px solid #222; table-layout: fixed; width: 100%; }
-  .grid th, .grid td { border: 1px solid #222; padding: 1px 5px; height: 7.6mm; vertical-align: middle; }
-  .grid th { font-weight: 400; font-size: 13px; height: 6.8mm; }
-  .grid tr > :first-child { border-left: 0; } .grid tr > :last-child { border-right: 0; }
-  .grid td.lbl { padding-left: 29%; text-align: left; white-space: nowrap; font-size: 12.5px; }   /* 29% of the table = 55% into the Details column, as printed */
-  .r { text-align: right; } .c { text-align: center; }
-  .grid td { word-break: break-word; }
-  .grid tr.data td:nth-child(2), .grid tr.cont td:nth-child(2) { white-space: nowrap; overflow: hidden; }
-  .v.compact .grid th, .v.compact .grid td { height: 6mm; padding-top: 0; padding-bottom: 0; line-height: 1.15; }
-  .v.compact .head { margin: 4mm 12px 2mm; } .v.compact .box { padding-top: 2.5mm; } .v.compact .ln { margin-bottom: 3mm; }
-  .v.compact .sig td, .v.compact .sig th { height: 7.5mm; }
-  .v.tight .grid th, .v.tight .grid td { height: 4.8mm; font-size: 11.5px; line-height: 1.1; }
-  .v.tight .logo { height: 10mm; } .v.tight .addr { font-size: 11px; }
-  .gridwrap { position: relative; z-index: 1; }
-  .sig td.nm { text-align: center; letter-spacing: .5px; }
-
-  .box { border-top: 1px solid #222; padding: 4mm 12px 0.5mm; font-size: 13px; }
-  .ln { display: flex; align-items: baseline; margin: 0 0 4.5mm; white-space: nowrap; }
-  .ln .dots { flex: 1; white-space: normal; margin-left: 2px; }
-  .sig { border-top: 1px solid #222; }
-  .sig th, .sig td { border: 1px solid #222; padding: 3px 9px; height: 9.2mm; font-weight: 400; text-align: left; font-size: 13px; }
-  .sig th { height: 8mm; } .sig th:not(.l) { text-align: center; }
-  .sig tr > :first-child { border-left: 0; } .sig tr > :last-child { border-right: 0; } .sig tr:last-child > * { border-bottom: 0; }
-  .stamp { position: absolute; z-index: 2; top: 42%; left: 50%; transform: translate(-50%, -50%) rotate(-18deg); border: 4px solid #c0392b; color: #c0392b;
-           font: 800 36px Arial, sans-serif; padding: 4px 18px; opacity: .55; letter-spacing: 3px; }
-  @media screen { body { background: #e5e7eb; padding: 16px; } .v { background: #fff; max-width: 134mm; margin: 0 auto 16px; box-shadow: 0 2px 10px rgba(0,0,0,.2); } }
-  ${preview ? `.pv { background:#FEF3C7; border:1px solid #F59E0B; color:#92400E; padding:6px 10px; font: 12px Arial, sans-serif; max-width:134mm; margin:0 auto 8px; } @media print { .pv { display: none; } }` : ""}
-</style></head><body>
-  ${preview ? `<div class="pv"><b>Preview — not saved yet.</b> This banner doesn't print.</div>` : ""}
-  ${pages}
-  <script>
-    // Keep every voucher on ONE page: a long description uses up empty ruled
-    // rows (as handwriting does in the book); if it is still too tall the rows
-    // get tighter; if even that is too tall (many lines) it prints on A4.
-    (function(){
-      function mm(n){ var d = document.createElement("div"); d.style.height = n + "mm"; d.style.position = "absolute"; document.body.appendChild(d); var h = d.getBoundingClientRect().height; d.remove(); return h; }
-      function fit(limit){ var ok = true; document.querySelectorAll("section.v").forEach(function(v){
-        var blanks = v.querySelectorAll("tr.blank"), i = blanks.length - 1;
-        while (v.getBoundingClientRect().height > limit && i >= 0) { blanks[i].remove(); i--; }
-        if (v.getBoundingClientRect().height > limit) { v.classList.add("compact"); }
-        if (v.getBoundingClientRect().height > limit && v.querySelectorAll(".grid tbody tr").length > 20) { v.classList.add("tight"); }
-        if (v.getBoundingClientRect().height > limit) ok = false;
-      }); return ok; }
-      // A description too long for one ruled row carries on in the rows below
-      // (like writing in the book) instead of making its row taller. Each
-      // carried-over line takes the place of an empty row.
-      function splitRows(){
-        var ctx = document.createElement("canvas").getContext("2d");
-        document.querySelectorAll("section.v table.grid tr.data").forEach(function(tr){
-          var td = tr.children[1], text = (td.textContent || "").replace(/\\s+/g, " ").trim();
-          if (!text) return;
-          var cs = getComputedStyle(td);
-          var avail = td.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
-          ctx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-          var base = parseFloat(cs.fontSize), MIN = 0.85;   // shrink at most to 85% before wrapping
-          var font = function (px) { return cs.fontStyle + " " + cs.fontWeight + " " + px + "px " + cs.fontFamily; };
-          var width = function (t, px) { ctx.font = font(px || base); return ctx.measureText(t).width; };
-          var fits = function (t) { return width(t) <= avail; };
-          // Text in brackets — the "(Being …)" narration — always starts its own row.
-          var parts = text.split(/\\s+(?=\\()/).filter(Boolean);
-          var out = [];                                   // [{ t, px }]
-          parts.forEach(function (part) {
-            if (fits(part)) { out.push({ t: part }); return; }
-            var need = width(part);                       // a little too long: set it slightly smaller
-            if (avail / need >= MIN) { out.push({ t: part, px: Math.floor(base * avail / need * 10) / 10 }); return; }
-            var cur = "";                                 // much longer: carry on word by word
-            part.split(" ").forEach(function (w) {
-              var t = cur ? cur + " " + w : w;
-              if (fits(t)) { cur = t; return; }
-              if (cur) out.push({ t: cur });
-              while (!fits(w) && w.length > 1) {          // a single very long word: break it
-                var n = w.length; while (n > 1 && !fits(w.slice(0, n))) n--;
-                out.push({ t: w.slice(0, n) }); w = w.slice(n);
-              }
-              cur = w;
-            });
-            if (cur) out.push({ t: cur });
-          });
-          var put = function (cell, line) { cell.textContent = line.t; if (line.px) cell.style.fontSize = line.px + "px"; };
-          if (out.length === 1) { if (out[0].px) put(td, out[0]); return; }
-          if (!out.length) return;
-          put(td, out[0]);
-          var after = tr, body = tr.parentNode;
-          for (var i = 1; i < out.length; i++) {
-            var n = document.createElement("tr"); n.className = "cont";
-            n.innerHTML = "<td></td><td></td><td></td><td></td>"; put(n.children[1], out[i]);
-            body.insertBefore(n, after.nextSibling); after = n;
-            var blank = body.querySelector("tr.blank"); if (blank) blank.remove();
-          }
-        });
-      }
-      function run(){
-        splitRows();
-        if (!fit(mm(${paper === "A5" ? 196 : 283}) - 4) && ${paper === "A5" ? "true" : "false"}) {
-          var st = document.createElement("style"); st.textContent = "@page { size: A4; margin: 10mm; } @media screen { .v { max-width: 190mm; } }"; document.head.appendChild(st);
-          document.querySelectorAll("section.v").forEach(function(v){ v.classList.remove("compact", "tight"); });
-          fit(mm(277) - 4);
-        }
-        ${preview ? "" : "setTimeout(function(){ window.print(); }, 300);"}
-      }
-      if (document.readyState === "complete") run(); else window.addEventListener("load", run);
-    })();
-  </script>
-</body></html>`;
-}
-
-export function printVoucher(v, co, opts = {}, win = null) {
-  const w = win || window.open("", "_blank");
-  if (!w) { alert("Allow pop-ups for this site to print the voucher."); return; }
-  w.document.open(); w.document.write(renderVoucherHtml(v, co, opts)); w.document.close();
+  );
 }
