@@ -7,22 +7,28 @@
 //   win = a window opened during the click (pop-up blockers reject
 //         window.open() after an await). Optional.
 
+import { letterheadCss, letterheadBody } from "./letterhead";
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = (d) => (d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }) : "");
 const lines = (s) => esc(s).replace(/\n/g, "<br>");
 
-export function invoiceFileName(inv) {
-  const num = String(inv?.invoiceNumber || "invoice").replace(/[^a-zA-Z0-9-]+/g, "-");
+export function invoiceFileName(inv, proforma = false) {
+  const num = String((proforma ? inv?.proformaNumber : inv?.invoiceNumber) || "invoice").replace(/[^a-zA-Z0-9-]+/g, "-");
   const who = String(inv?.customerName || "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `Invoice-${num}${who ? `-${who}` : ""}`;
+  return `${proforma ? "Proforma" : "Invoice"}-${num}${who ? `-${who}` : ""}`;
 }
 
-export function printInvoice({ invoice: inv, seller = {} }, win = null) {
-  const payments = [...(inv.payments || [])].sort((a, b) => new Date(a.paidOn) - new Date(b.paidOn));
+// opts.proforma → the same page titled PROFORMA INVOICE with the proforma
+// number/date: no payments, no PAID stamp, and a note that it isn't a tax invoice.
+export function printInvoice({ invoice: inv, seller = {} }, win = null, opts = {}) {
+  const lh = seller.letterhead || null;   // company letterhead → its header replaces ours
+  const proforma = !!opts.proforma;
+  const payments = proforma ? [] : [...(inv.payments || [])].sort((a, b) => new Date(a.paidOn) - new Date(b.paidOn));
   const q = inv.quotationInfo;
-  const balance = Number(inv.balance) || 0;
-  const status = inv.paymentStatus === "paid" ? "PAID" : inv.paymentStatus === "partial" ? "PARTLY PAID" : "";
+  const balance = proforma ? Number(inv.totalAmount) || 0 : Number(inv.balance) || 0;
+  const status = proforma ? "" : inv.paymentStatus === "paid" ? "PAID" : inv.paymentStatus === "partial" ? "PARTLY PAID" : "";
 
   const rows = (inv.services || []).length
     ? inv.services.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}</td><td class="n">${inr(s.amount)}</td></tr>`).join("")
@@ -44,12 +50,17 @@ export function printInvoice({ invoice: inv, seller = {} }, win = null) {
   const paymentRows = payments.map((p) =>
     `<tr><td>${esc(day(p.paidOn))}</td><td>${esc([p.method, p.reference].filter(Boolean).join(" · ") || "—")}</td><td class="n">${inr(p.amount)}</td></tr>`).join("");
 
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(invoiceFileName(inv))}</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(invoiceFileName(inv, proforma))}</title>
 <style>
-  @page { size: A4; margin: 15mm; }
   * { box-sizing: border-box; }
   body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12.5px; margin: 0; }
-  @media screen { body { max-width: 800px; margin: 24px auto; padding: 0 24px; } }
+  ${letterheadCss(lh)}
+  /* on the letterhead: its own header has the logo, address and GSTIN */
+  .on-lh .top { border-bottom: 1px solid #bbb; align-items: flex-end; }
+  .on-lh .top > .who { display: none; }
+  .on-lh .top > .doc { display: flex; width: 100%; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .on-lh h1 { text-align: left; margin: 0; }
+  .on-lh .top { padding-bottom: 8px; }
   .top { display: flex; justify-content: space-between; gap: 24px; border-bottom: 2px solid #111; padding-bottom: 12px; }
   .top img { max-height: 56px; max-width: 200px; display: block; margin-bottom: 6px; }
   .seller-name { font-size: 16px; font-weight: bold; }
@@ -73,18 +84,22 @@ export function printInvoice({ invoice: inv, seller = {} }, win = null) {
   .sign { text-align: right; margin-top: 36px; }
   .sign .line { display: inline-block; border-top: 1px solid #111; padding-top: 4px; min-width: 180px; text-align: center; }
   .foot { margin-top: 24px; font-size: 10.5px; color: #777; text-align: center; }
-</style></head><body>
+</style></head><body class="${lh ? "on-lh" : ""}">
+  ${letterheadBody(lh, `
   <div class="top">
-    <div>
+    <div class="who">
       ${seller.logo ? `<img src="${esc(seller.logo)}" alt="">` : ""}
       ${seller.name ? `<div class="seller-name">${esc(seller.name)}</div>` : ""}
       <div class="muted">${sellerLines}</div>
     </div>
-    <div>
-      <h1>INVOICE</h1>
+    <div class="doc">
+      <h1>${proforma ? "PROFORMA INVOICE" : "INVOICE"}</h1>
       <table class="meta">
-        <tr><td class="muted">Invoice no.</td><td><b>${esc(inv.invoiceNumber)}</b></td></tr>
-        <tr><td class="muted">Date</td><td>${esc(day(inv.invoiceDate || inv.createdAt || inv.conversionDate))}</td></tr>
+        ${proforma
+          ? `<tr><td class="muted">Proforma no.</td><td><b>${esc(inv.proformaNumber)}</b></td></tr>
+        <tr><td class="muted">Date</td><td>${esc(day(inv.proformaDate || new Date()))}</td></tr>`
+          : `<tr><td class="muted">Invoice no.</td><td><b>${esc(inv.invoiceNumber)}</b></td></tr>
+        <tr><td class="muted">Date</td><td>${esc(day(inv.invoiceDate || inv.createdAt || inv.conversionDate))}</td></tr>`}
         ${q?.number ? `<tr><td class="muted">Quotation ref.</td><td>${esc(q.number)}</td></tr>` : ""}
       </table>
       ${status ? `<div style="text-align:right"><span class="stamp ${status === "PAID" ? "" : "partial"}">${status}</span></div>` : ""}
@@ -103,7 +118,7 @@ export function printInvoice({ invoice: inv, seller = {} }, win = null) {
   <table class="totals">
     <tr class="grand"><td>Total</td><td class="n">${inr(inv.totalAmount)}</td></tr>
     ${Number(inv.paidAmount) > 0 ? `<tr><td>Paid</td><td class="n">${inr(inv.paidAmount)}</td></tr>` : ""}
-    <tr class="due"><td>${balance > 0 ? "Balance due" : "Balance"}</td><td class="n">${inr(balance)}</td></tr>
+    ${proforma ? `<tr class="due"><td>Amount payable</td><td class="n">${inr(balance)}</td></tr>` : `<tr class="due"><td>${balance > 0 ? "Balance due" : "Balance"}</td><td class="n">${inr(balance)}</td></tr>`}
   </table>
 
   ${payments.length ? `<div class="label">Payments received</div>
@@ -115,7 +130,8 @@ export function printInvoice({ invoice: inv, seller = {} }, win = null) {
   </div>` : ""}
 
   <div class="sign"><div class="line">${esc(seller.signatory || (seller.name ? `For ${seller.name}` : "Authorised signatory"))}</div></div>
-  <div class="foot">This is a computer-generated invoice.</div>
+  <div class="foot">${proforma ? "This is a proforma invoice, not a tax invoice. The tax invoice will be issued on receipt of payment." : "This is a computer-generated invoice."}</div>
+`)}
   <script>window.onload = function () { setTimeout(function () { window.print(); }, 300); };</script>
 </body></html>`;
 
