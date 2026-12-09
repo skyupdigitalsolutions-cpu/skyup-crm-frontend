@@ -17,11 +17,13 @@ import toast from "react-hot-toast";
 import {
   Search, Plus, X, Loader2, IndianRupee, CalendarClock, AlertTriangle, CheckCircle2,
   Wallet, FileText, Trash2, Pencil, RefreshCw, Receipt, FolderKanban, Ban, RotateCcw, ChevronLeft, ChevronRight, UserPlus, Users, Hash, ExternalLink, Download, Settings,
+  Printer, Paperclip, ClipboardCheck, FileSpreadsheet,
 } from "lucide-react";
 import defaultApi from "../data/axiosConfig";
 import { inr, fmtDay, fmtDateTime, toInputDay, todayInput, errMsg } from "../utils/financeFormat";
 import { printInvoice } from "../utils/invoicePrint";
 import { printReceipt } from "../utils/receiptPrint";
+import { printWorkOrder } from "../utils/workOrderPrint";
 
 // The Finance Panel signs in separately from the CRM, so it passes its own axios
 // client; the Developer → Company → Finance tab uses the normal CRM session.
@@ -399,6 +401,173 @@ function QuotationPanel({ q, accepted }) {
   );
 }
 
+// ── Documents: quotations, proposal files, proforma invoice, work order ──────
+const DOC_ROW = "flex flex-wrap items-center gap-2 px-3 py-2.5";
+const DOC_BTN = "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E4E7EF] dark:border-[#262A38] text-[12px] font-semibold text-[#4B5163] dark:text-[#B5BAD3] hover:bg-[#F6F7FB] dark:hover:bg-[#1E2130] disabled:opacity-50";
+
+function DocumentsPanel({ inv, seller, base, onInvoice }) {
+  const api = useContext(ApiCtx);
+  const [docs, setDocs] = useState(null);
+  const [pf, setPf] = useState(null);     // proforma form { number, date }
+  const [wo, setWo] = useState(null);     // work order form
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    api.get(`${base}/${inv._id}/documents`).then(({ data }) => setDocs(data)).catch(() => setDocs({ quotations: [], files: [] }));
+  }, [api, base, inv._id]);
+
+  const linkedQ = docs?.quotations?.find((q) => q.linked) || null;
+  const hasAmount = Number(inv.totalAmount) > 0;
+  const cancelled = inv.status === "cancelled";
+
+  // The quotation template is large — load it only when someone prints one.
+  // The window opens during the click so pop-up blockers allow it.
+  const printQuote = async (q) => {
+    if (q.source === "uploaded") { if (q.fileUrl) window.open(q.fileUrl, "_blank", "noopener"); return; }
+    const w = window.open("", "_blank");
+    try { const m = await import("./quotation/quotationTemplate"); m.printQuotation(q, w, { settings: docs?.quotationSettings || {} }); }
+    catch { if (w) w.close(); toast.error("Could not open the quotation"); }
+  };
+
+  const saveProforma = async (print) => {
+    if (!pf.number.trim()) { toast.error("Enter the proforma number."); return; }
+    const w = print ? window.open("", "_blank") : null;
+    setBusy("pf");
+    try {
+      const { data } = await api.put(`${base}/${inv._id}/proforma`, { proformaNumber: pf.number.trim(), proformaDate: pf.date });
+      onInvoice(data.invoice); setPf(null); toast.success("Proforma saved");
+      if (w) printInvoice({ invoice: data.invoice, seller: seller || {} }, w, { proforma: true });
+    } catch (e) { if (w) w.close(); toast.error(errMsg(e, "Could not save the proforma")); }
+    finally { setBusy(""); }
+  };
+
+  const openWo = () => {
+    const cur = inv.workOrder || {};
+    const fromQuote = linkedQ ? [
+      (linkedQ.paymentSchedule || []).map((r) => `${r.label}: ${inr(r.amount)}${r.percent ? ` (${r.percent}%)` : ""}${r.due ? ` — ${r.due}` : ""}`).join("\n"),
+      linkedQ.paymentTerms || "",
+    ].filter(Boolean).join("\n") : "";
+    setWo({
+      number: cur.number || "", date: toInputDay(cur.date) || todayInput(), startDate: toInputDay(cur.startDate) || "",
+      timeline: cur.timeline || "", paymentTerms: cur.updatedAt ? (cur.paymentTerms || "") : fromQuote,
+      scope: cur.scope || "", notes: cur.notes || "",
+    });
+  };
+  const saveWo = async (print) => {
+    const w = print ? window.open("", "_blank") : null;
+    setBusy("wo");
+    try {
+      const { data } = await api.put(`${base}/${inv._id}/work-order`, wo);
+      onInvoice(data.invoice); setWo(null); toast.success("Work order saved");
+      if (w) printWorkOrder({ invoice: data.invoice, seller: seller || {}, quotation: linkedQ }, w);
+    } catch (e) { if (w) w.close(); toast.error(errMsg(e, "Could not save the work order")); }
+    finally { setBusy(""); }
+  };
+
+  const proposals = (docs?.files || []);
+  return (
+    <section>
+      <h4 className="text-[12px] font-bold uppercase tracking-wide text-[#6B7280] mb-2">Documents</h4>
+      <div className="rounded-xl border border-[#E4E7EF] dark:border-[#262A38] divide-y divide-[#F0F2FA] dark:divide-[#1E2130] text-[13px]">
+        {/* Quotations */}
+        {docs === null ? (
+          <div className={DOC_ROW}><Loader2 className="w-4 h-4 animate-spin text-blue-600" /></div>
+        ) : docs.quotations.length === 0 ? (
+          <div className={DOC_ROW}><FileText className="w-4 h-4 text-[#9DA3BB]" /><span className="text-[#8B92A9]">No quotation for this client</span></div>
+        ) : docs.quotations.map((q) => (
+          <div key={q._id} className={DOC_ROW}>
+            <FileText className="w-4 h-4 text-blue-600" />
+            <span className="font-semibold">Quotation {q.number}</span>
+            <span className={`text-[11px] px-2 py-0.5 rounded-full font-semibold capitalize ${Q_STATUS[q.status] || Q_STATUS.draft}`}>{q.status}</span>
+            {q.linked && <span className="text-[11px] text-[#8B92A9]">used for this invoice</span>}
+            <span className="text-[12px] text-[#8B92A9]">{fmtDay(q.createdAt)} · {inr(q.grandTotal)}</span>
+            <button className={`${DOC_BTN} ml-auto`} onClick={() => printQuote(q)}>
+              {q.source === "uploaded" ? <><ExternalLink className="w-3.5 h-3.5" />Open file</> : <><Printer className="w-3.5 h-3.5" />Print</>}
+            </button>
+          </div>
+        ))}
+
+        {/* Proposal and other files uploaded on the lead */}
+        {proposals.map((f, i) => (
+          <div key={`${f.url}-${i}`} className={DOC_ROW}>
+            <Paperclip className={`w-4 h-4 ${f.type === "proposal" ? "text-violet-600" : "text-[#8B92A9]"}`} />
+            <span className="font-semibold">{f.type === "proposal" ? "Proposal" : "File"}</span>
+            <span className="min-w-0 truncate text-[#4B5168] dark:text-[#9DA3BB]">{f.name}</span>
+            {f.at && <span className="text-[12px] text-[#8B92A9]">{fmtDay(f.at)}</span>}
+            <a className={`${DOC_BTN} ml-auto`} href={f.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-3.5 h-3.5" />Open</a>
+          </div>
+        ))}
+        {docs && !proposals.length && inv.lead && (
+          <div className={DOC_ROW}><Paperclip className="w-4 h-4 text-[#9DA3BB]" /><span className="text-[#8B92A9]">No proposal uploaded on this lead</span></div>
+        )}
+
+        {/* Proforma invoice */}
+        <div className={DOC_ROW}>
+          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+          <span className="font-semibold">Proforma invoice</span>
+          {inv.proformaNumber
+            ? <span className="text-[12px] text-[#8B92A9]">{inv.proformaNumber} · {fmtDay(inv.proformaDate)}</span>
+            : <span className="text-[12px] text-[#8B92A9]">{hasAmount ? "Not made yet" : "Add the amounts first"}</span>}
+          <span className="ml-auto flex gap-1.5">
+            {inv.proformaNumber && <button className={DOC_BTN} disabled={!hasAmount} onClick={() => printInvoice({ invoice: inv, seller: seller || {} }, null, { proforma: true })}><Printer className="w-3.5 h-3.5" />Print</button>}
+            <button className={DOC_BTN} disabled={!hasAmount || cancelled} onClick={() => setPf({ number: inv.proformaNumber || "", date: toInputDay(inv.proformaDate) || todayInput() })}>
+              {inv.proformaNumber ? <><Pencil className="w-3.5 h-3.5" />Edit</> : <><Plus className="w-3.5 h-3.5" />Make proforma</>}
+            </button>
+          </span>
+        </div>
+        {pf && (
+          <div className="px-3 py-3 bg-[#F8F9FC] dark:bg-[#12141C]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Proforma number *" hint="From your own proforma series"><input className={inputCls} value={pf.number} autoFocus onChange={(e) => setPf({ ...pf, number: e.target.value })} placeholder="e.g. PI/26-27/012" /></Field>
+              <Field label="Proforma date"><input type="date" className={inputCls} value={pf.date} onChange={(e) => setPf({ ...pf, date: e.target.value })} /></Field>
+            </div>
+            <p className="text-[11.5px] text-[#8B92A9] mt-2">Prints the same amounts as this invoice, titled "Proforma invoice", for the client to pay against. When paid, add the invoice number as usual.</p>
+            <div className="flex justify-end gap-2 mt-3">
+              <button className={btnGhost} onClick={() => setPf(null)}>Cancel</button>
+              <button className={btnGhost} disabled={busy === "pf"} onClick={() => saveProforma(false)}>Save</button>
+              <button className={btnPrimary} disabled={busy === "pf"} onClick={() => saveProforma(true)}>{busy === "pf" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}Save &amp; print</button>
+            </div>
+          </div>
+        )}
+
+        {/* Work order */}
+        <div className={DOC_ROW}>
+          <ClipboardCheck className="w-4 h-4 text-amber-600" />
+          <span className="font-semibold">Work order</span>
+          {inv.workOrder?.updatedAt
+            ? <span className="text-[12px] text-[#8B92A9]">{inv.workOrder.number || "No number"} · {fmtDay(inv.workOrder.date)}{inv.workOrder.startDate ? ` · starts ${fmtDay(inv.workOrder.startDate)}` : ""}</span>
+            : <span className="text-[12px] text-[#8B92A9]">Not made yet</span>}
+          <span className="ml-auto flex gap-1.5">
+            {inv.workOrder?.updatedAt && <button className={DOC_BTN} onClick={() => printWorkOrder({ invoice: inv, seller: seller || {}, quotation: linkedQ })}><Printer className="w-3.5 h-3.5" />Print</button>}
+            <button className={DOC_BTN} disabled={cancelled || docs === null} onClick={openWo}>
+              {inv.workOrder?.updatedAt ? <><Pencil className="w-3.5 h-3.5" />Edit</> : <><Plus className="w-3.5 h-3.5" />Make work order</>}
+            </button>
+          </span>
+        </div>
+        {wo && (
+          <div className="px-3 py-3 bg-[#F8F9FC] dark:bg-[#12141C]">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="Work order number" hint="Optional"><input className={inputCls} value={wo.number} onChange={(e) => setWo({ ...wo, number: e.target.value })} placeholder="e.g. WO/26-27/004" /></Field>
+              <Field label="Date"><input type="date" className={inputCls} value={wo.date} onChange={(e) => setWo({ ...wo, date: e.target.value })} /></Field>
+              <Field label="Work starts on"><input type="date" className={inputCls} value={wo.startDate} onChange={(e) => setWo({ ...wo, startDate: e.target.value })} /></Field>
+            </div>
+            <div className="grid grid-cols-1 gap-3 mt-3">
+              <Field label="Completion / timeline" hint={linkedQ?.timeline?.length ? "The quotation's phases are printed too." : ""}><input className={inputCls} value={wo.timeline} onChange={(e) => setWo({ ...wo, timeline: e.target.value })} placeholder="e.g. 6–8 weeks from start date" /></Field>
+              <Field label="Payment terms" hint={linkedQ ? "Filled from the quotation's payment schedule. Change as needed." : ""}><textarea rows={3} className={inputCls} value={wo.paymentTerms} onChange={(e) => setWo({ ...wo, paymentTerms: e.target.value })} placeholder="e.g. 50% advance, 50% on completion" /></Field>
+              <Field label="Additional scope notes" hint={linkedQ ? "The quotation's items and deliverables are printed as the scope." : "This invoice's services are printed as the scope."}><textarea rows={2} className={inputCls} value={wo.scope} onChange={(e) => setWo({ ...wo, scope: e.target.value })} /></Field>
+              <Field label="Notes"><textarea rows={2} className={inputCls} value={wo.notes} onChange={(e) => setWo({ ...wo, notes: e.target.value })} /></Field>
+            </div>
+            <div className="flex justify-end gap-2 mt-3">
+              <button className={btnGhost} onClick={() => setWo(null)}>Cancel</button>
+              <button className={btnGhost} disabled={busy === "wo"} onClick={() => saveWo(false)}>Save</button>
+              <button className={btnPrimary} disabled={busy === "wo"} onClick={() => saveWo(true)}>{busy === "wo" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}Save &amp; print</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddService, onOpen }) {
   const api = useContext(ApiCtx);
   const [inv, setInv] = useState(null);
@@ -563,6 +732,8 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
         )}
 
         <QuotationPanel q={inv.quotationInfo} accepted={inv.quotationAccepted} />
+
+        <DocumentsPanel inv={inv} seller={seller} base={base} onInvoice={(x) => { setInv(x); onChanged(); }} />
 
         {/* services */}
         <section>
@@ -751,6 +922,17 @@ function InvoiceSettingsModal({ base, onClose }) {
       {!f ? <div className="py-10 text-center"><Loader2 className="w-5 h-5 animate-spin text-blue-600 inline" /></div> : (
         <form onSubmit={save} className="space-y-4">
           <p className="text-[12px] text-[#8B92A9]">Printed on every downloaded invoice. Blank fields use your company profile{preview?.name ? ` (${preview.name})` : ""}.</p>
+          <label className="flex items-start gap-3 rounded-xl border border-[#E4E7EF] dark:border-[#262A38] px-3 py-2.5 cursor-pointer">
+            <input type="checkbox" className="mt-0.5 w-4 h-4 accent-blue-600" checked={f.useLetterhead !== false} onChange={(e) => setF((p) => ({ ...p, useLetterhead: e.target.checked }))} />
+            <span className="text-[13px]">
+              <span className="font-semibold text-[#0F1117] dark:text-[#F0F2FA]">Print on company letterhead</span>
+              <span className="block text-[12px] text-[#8B92A9]">
+                {preview?.letterheadAvailable
+                  ? "Invoices, proforma invoices and work orders use the letterhead from Quotations → Settings (same margins). Its header replaces the logo and address block below."
+                  : "No letterhead uploaded yet. Upload it in Quotations → Settings → Letterhead; invoices, proformas and work orders will then use it."}
+              </span>
+            </span>
+          </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Legal / business name"><input className={inputCls} value={f.legalName} onChange={set("legalName")} placeholder={preview?.name || "Acme Digital Pvt Ltd"} maxLength={120} /></Field>
             <Field label="Your GSTIN"><input className={inputCls} value={f.gstin} onChange={set("gstin")} placeholder="29ABCDE1234F1Z5" maxLength={20} /></Field>
