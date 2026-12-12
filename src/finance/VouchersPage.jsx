@@ -138,7 +138,7 @@ export default function VouchersPage() {
 
   const preview = () => {
     const msg = check(); if (msg) { toast.error(msg); return; }
-    printVoucher({ ...form, ...t, voucherNo: editing && editing !== "new" ? editing.voucherNo : "— on save —" }, company, { copies: copyList, preview: true });
+    printVoucher({ ...form, ...t, voucherNo: editing && editing !== "new" ? editing.voucherNo : "" }, company, { copies: copyList, preview: true });
   };
 
   const save = async (andPrint) => {

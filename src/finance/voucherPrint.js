@@ -27,8 +27,8 @@ function payLine(v) {
   return "Cash";
 }
 
-// The paper layout, with the voucher number in the title bar so each printed
-// voucher can be matched to the register.
+// The paper layout. Payment vouchers print no number; receipts keep their
+// receipt no. in the title bar.
 // The same template prints payment receipts: only these words change
 // (v.labels overrides them); size, rows and structure stay identical.
 // Fixed names printed in the Particulars block (signatures stay by hand).
@@ -37,11 +37,29 @@ const AUTHORISED_BY_NAME = "POOJA";
 
 const VOUCHER_LABELS = { title: "PAYMENT VOUCHER", head: "Debit Account Head", details: "Details of expenditure", final: "PAYABLE TOTAL", prepared: "Voucher Prepared by", doc: "Payment voucher" };
 
+// "(Being paid <account head> by <payment mode>)" printed on the row after the
+// details. The mode is the word from Excel (UPI, NEFT…) when it still agrees
+// with the voucher's mode; otherwise Cash / Cheque / Online.
+function modeWord(v) {
+  const t = String(v.paymentModeText || "").trim();
+  if (v.paymentMode === "cash") return /^cash/i.test(t) ? t : "Cash";
+  if (v.paymentMode === "cheque") return /ch(e|q)/i.test(t) ? t : "Cheque";
+  return t && !/^(cash|ch(e|q))/i.test(t) ? t : "Online";
+}
+function withNarration(v) {
+  const lines = (v.lines || []).map((l) => ({ ...l }));
+  if (v.labels || !lines.length || !v.debitAccountHead) return lines;      // receipts: no narration
+  if (lines.some((l) => /\(\s*being\b/i.test(l.details || ""))) return lines;   // already typed
+  const last = lines[lines.length - 1];
+  last.details = `${String(last.details || "").trim()} (Being paid ${String(v.debitAccountHead).trim()} by ${modeWord(v)})`.trim();
+  return lines;
+}
+
 function oneVoucher(v, coIn) {
   const L = { ...VOUCHER_LABELS, ...(v.labels || {}) };
   // Skyup's vouchers always carry the real Skyup logo (header + watermark).
   const co = isSkyupCompany(coIn) ? { ...coIn, logo: SKYUP_LOGO } : coIn;
-  const lines = v.lines || [];
+  const lines = withNarration(v);
   const blanks = Math.max(0, MIN_ROWS - lines.length);
   const rows = lines.map((l) => `<tr class="data"><td class="c">${esc(d2(l.date))}</td><td>${esc(l.details)}</td><td class="r">${l.amount ? rs(l.amount) : ""}</td><td class="c">${l.amount ? ps(l.amount) : ""}</td></tr>`).join("")
     + Array.from({ length: blanks }, () => `<tr class="blank"><td></td><td></td><td></td><td></td></tr>`).join("");
@@ -55,7 +73,7 @@ function oneVoucher(v, coIn) {
       ${co.gstin ? `<div class="addr">GST No.: ${esc(co.gstin)}</div>` : ""}
     </header>
     <div class="titlebar">
-      <div class="no">No.:<span class="dots">${esc(v.voucherNo || "")}</span></div>
+      ${v.labels ? `<div class="no">No.:<span class="dots">${v.voucherNo ? esc(v.voucherNo) : "&nbsp;"}</span></div>` : `<div></div>`}
       <div class="title">${esc(L.title)}</div>
       <div class="date">Date:<span class="dots">${esc(d2(v.voucherDate))}</span></div>
     </div>
@@ -65,9 +83,9 @@ function oneVoucher(v, coIn) {
       <colgroup><col style="width:16%"><col style="width:53%"><col style="width:17%"><col style="width:14%"></colgroup>
       <thead><tr><th>Date</th><th>${esc(L.details)}</th><th>Rs.</th><th>Ps.</th></tr></thead>
       <tbody>${rows}
-        <tr><td></td><td class="lbl">TOTAL</td><td class="r">${rs(v.total)}</td><td class="c">${ps(v.total)}</td></tr>
-        <tr><td></td><td class="lbl">LESS TDS ${Number(v.tdsPercent) ? `${esc(v.tdsPercent)} ` : ""}%</td><td class="r">${v.tdsAmount ? rs(v.tdsAmount) : ""}</td><td class="c">${v.tdsAmount ? ps(v.tdsAmount) : ""}</td></tr>
-        <tr><td></td><td class="lbl">${esc(L.final)}</td><td class="r">${rs(v.payableTotal)}</td><td class="c">${ps(v.payableTotal)}</td></tr>
+        <tr><td></td><td class="lbl"><span>TOTAL</span></td><td class="r">${rs(v.total)}</td><td class="c">${ps(v.total)}</td></tr>
+        <tr><td></td><td class="lbl"><span>LESS TDS ${Number(v.tdsPercent) ? `${esc(v.tdsPercent)} ` : ""}%</span></td><td class="r">${v.tdsAmount ? rs(v.tdsAmount) : ""}</td><td class="c">${v.tdsAmount ? ps(v.tdsAmount) : ""}</td></tr>
+        <tr><td></td><td class="lbl"><span>${esc(L.final)}</span></td><td class="r">${rs(v.payableTotal)}</td><td class="c">${ps(v.payableTotal)}</td></tr>
       </tbody>
     </table>
     </div>
@@ -103,24 +121,25 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   .wm { position: absolute; left: 50%; top: 50%; width: 56%; transform: translate(-50%, -50%); opacity: .08; filter: grayscale(1); z-index: 0; pointer-events: none; }
   .v > header, .v > .titlebar, .v > .head, .v > table, .v > .box, .v > .gridwrap { position: relative; z-index: 1; }
   header { text-align: center; font-family: Arial, Helvetica, sans-serif; padding: 0 12px; }
-  .logo { height: 12.5mm; max-width: 70mm; object-fit: contain; display: block; margin: 0 auto 3px; }
+  .logo { height: 9.5mm; max-width: 70mm; object-fit: contain; display: block; margin: 0 auto 3px; }
   .cname { font-size: 17px; font-weight: 800; }
   .addr { font-size: 12.3px; line-height: 1.3; }
   .titlebar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; margin: 5px 12px 0; }
   .title { border: 1.2px solid #222; padding: 1px 7px; font-weight: 700; font-size: 16.5px; letter-spacing: .3px; }
-  .date { justify-self: end; display: flex; align-items: baseline; transform: translateY(9px); font-size: 13px; }
-  .date .dots { min-width: 105px; }
-  .no { justify-self: start; display: flex; align-items: baseline; transform: translateY(9px); font-size: 13px; white-space: nowrap; }
-  .no .dots { min-width: 90px; }
+  .no, .date { display: flex; align-items: baseline; transform: translateY(9px); font-size: 13px; white-space: nowrap; }
+  .no { justify-self: start; }
+  .date { justify-self: end; }
+  .no .dots, .date .dots { min-width: 105px; }
   .dots { display: inline-block; border-bottom: 1.2px dotted #333; padding: 0 3px 0 4px; line-height: 1.25; }
-  .head { display: flex; align-items: baseline; margin: 7mm 12px 3mm; font-size: 13px; }
-  .head .dots { width: 74%; }
+  .head { display: flex; align-items: baseline; margin: 5mm 12px 3mm; font-size: 13px; }
+  .head .dots { flex: 1; margin-left: 2px; }
   table { width: 100%; border-collapse: collapse; }
   .grid { border-top: 1px solid #222; table-layout: fixed; width: 100%; }
   .grid th, .grid td { border: 1px solid #222; padding: 1px 5px; height: 7.6mm; vertical-align: middle; }
   .grid th { font-weight: 400; font-size: 13px; height: 6.8mm; }
   .grid tr > :first-child { border-left: 0; } .grid tr > :last-child { border-right: 0; }
-  .grid td.lbl { padding-left: 29%; text-align: left; white-space: nowrap; font-size: 12.5px; }   /* 29% of the table = 55% into the Details column, as printed */
+  .grid td.lbl { padding-right: 6px; text-align: right; white-space: nowrap; font-size: 12.5px; }
+  .grid td.lbl span { display: inline-block; min-width: 100px; text-align: left; }   /* as in the book: the three words start together, PAYABLE TOTAL ends by the Rs. column */
   .r { text-align: right; } .c { text-align: center; }
   .grid td { word-break: break-word; }
   .grid tr.data td:nth-child(2), .grid tr.cont td:nth-child(2) { white-space: nowrap; overflow: hidden; }
@@ -136,7 +155,7 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   .ln { display: flex; align-items: baseline; margin: 0 0 4.5mm; white-space: nowrap; }
   .ln .dots { flex: 1; white-space: normal; margin-left: 2px; }
   .sig { border-top: 1px solid #222; }
-  .sig th, .sig td { border: 1px solid #222; padding: 3px 9px; height: 9.2mm; font-weight: 400; text-align: left; font-size: 13px; }
+  .sig th, .sig td { border: 1px solid #222; padding: 3px 9px; height: 11.5mm; font-weight: 400; text-align: left; font-size: 13px; }
   .sig th { height: 8mm; } .sig th:not(.l) { text-align: center; }
   .sig tr > :first-child { border-left: 0; } .sig tr > :last-child { border-right: 0; } .sig tr:last-child > * { border-bottom: 0; }
   .stamp { position: absolute; z-index: 2; top: 42%; left: 50%; transform: translate(-50%, -50%) rotate(-18deg); border: 4px solid #c0392b; color: #c0392b;

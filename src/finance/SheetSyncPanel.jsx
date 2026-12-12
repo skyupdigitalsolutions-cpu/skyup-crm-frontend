@@ -44,6 +44,39 @@ const blank = {
   dateOrder: "DMY", conditions: [], matchAll: true, enabled: false,
 };
 
+// Fill the column settings from the sheet's own headings (DATE, DEBIT,
+// HEAD OF ACCOUNT, Transaction ID's…). Each heading is used once; the person
+// can still change any of them.
+const norm = (h) => String(h || "").toLowerCase().replace(/[^a-z0-9%]+/g, " ").trim();
+const GUESS = [
+  ["amount",      [/^debit\b/, /^dr\b/, /withdraw/, /amount paid/, /^paid amount/, /^payment amount/, /debit/]],
+  ["credit",      [/^credit\b/, /^cr\b/, /deposit/, /amount received/, /^received/, /credit/]],
+  ["balance",     [/closing balance/, /^balance/, /balance/]],
+  ["date",        [/^date$/, /^(txn|transaction|value|payment|voucher) date/, /^dt$/, /\bdate\b/]],
+  ["head",        [/head of account/, /account head/, /^head\b/, /ledger/, /^account$/, /expense head/, /category/]],
+  ["details",     [/descr/, /narration/, /^details?\b/, /particular/, /purpose/, /remark/]],
+  ["paymentRef",  [/transaction id/, /^txn id/, /\butr\b/, /cheque no/, /chq no/, /reference/, /\bref\b/]],
+  ["paymentMode", [/mode of payment/, /payment mode/, /^mode\b/, /paid by/, /payment method/, /payment type/]],
+  ["bank",        [/^bank\b/, /bank name/]],
+  ["paidTo",      [/paid to/, /payee/, /vendor/, /beneficiary/, /^party/, /supplier/]],
+  ["tdsPercent",  [/^tds\b/]],
+  ["key",         [/^(sl|s|sr|serial)( no| number)?$/, /^(sl|s|sr) no\b/, /^entry no/, /^voucher no/, /^id$/]],
+];
+function guessColumns(headers) {
+  const left = new Map(headers.map((h) => [h, norm(h)]));
+  const mapping = { ...blank.mapping, details: [] };
+  for (const [field, tests] of GUESS) {
+    let hit = null;
+    for (const re of tests) { for (const [h, n] of left) if (re.test(n)) { hit = h; break; } if (hit) break; }
+    if (!hit) continue;
+    left.delete(hit);
+    if (field === "details") mapping.details = [hit]; else mapping[field] = hit;
+  }
+  // A "CREATE" / "Make voucher" column → only rows marked yes become vouchers
+  const flag = headers.find((h) => /^(create|create voucher|make voucher|voucher)\??$/.test(norm(h)));
+  return { mapping, conditions: flag ? [{ column: flag, op: "eq", value: "yes" }] : [] };
+}
+
 function Section({ n, title, children, right }) {
   return (
     <section className="rounded-xl border border-slate-200 p-4 dark:border-[#1F2533]">
@@ -95,6 +128,16 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
       const d = await previewVoucherSheet({ tab: cfg.tab, headerRow: cfg.headerRow, mapping: cfg.mapping, defaults: cfg.defaults, dateOrder: cfg.dateOrder, conditions: cfg.conditions, matchAll: cfg.matchAll });
       setSheet(d);
       setF((p) => ({ ...p, tab: d.tab }));
+      // Nothing chosen yet → fill the columns from the headings, then check
+      if (!cfg.mapping?.amount && (d.headers || []).length) {
+        const g = guessColumns(d.headers);
+        if (g.mapping.amount) {
+          const next = { ...cfg, tab: d.tab, mapping: g.mapping, conditions: cfg.conditions?.length ? cfg.conditions : g.conditions };
+          setF((p) => ({ ...p, ...next }));
+          setSheet(await previewVoucherSheet({ tab: next.tab, headerRow: next.headerRow, mapping: next.mapping, defaults: next.defaults, dateOrder: next.dateOrder, conditions: next.conditions, matchAll: next.matchAll }));
+          toast.success("Columns filled in from your headings. Check them, then Save.");
+        }
+      }
     } catch (e) { setSheet(null); if (!quiet) toast.error(errMsg(e, "Could not read the Excel file.")); }
     finally { setBusy(""); }
   }
@@ -218,9 +261,9 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
                     <ol className="list-decimal space-y-1 pl-5">
                       <li>Open your Excel file. <b>File → Save As</b>, choose <b>Excel Macro-Enabled Workbook (*.xlsm)</b> and save. From now on use this .xlsm file.</li>
                       <li>Press <b>Alt + F11</b>. On the left, double-click <b>ThisWorkbook</b> (under your file's name).</li>
-                      <li>Click <b>Copy macro</b> below, paste it into the empty white area, then close that window.</li>
+                      <li>Click <b>Copy macro</b> below. In the white code area press <b>Ctrl + A</b>, then <b>Ctrl + V</b>, so the whole macro replaces anything already there. Then close that window.</li>
                       <li>Press <b>Save</b> in Excel. The bottom bar of Excel shows <b>“Skyup CRM: sent at …”</b> and the new copy appears above.</li>
-                      <li>Next time you open the file, if a yellow bar says macros are disabled, click <b>Enable Content</b> (Excel asks once).</li>
+                      <li>If Excel says macros are disabled: click <b>Enable Content</b> on the yellow bar. No bar? <b>File → Options → Trust Center → Trust Center Settings → Macro Settings</b> → “Disable VBA macros with notification”, then reopen the file and click Enable Content.</li>
                     </ol>
                     <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100">{macro}</pre>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -247,7 +290,9 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
             </Section>
 
             {sheet && (<>
-              <Section n={2} title="Which column is which">
+              <Section n={2} title="Which column is which" right={
+                <button className={btnGhost} disabled={!headers.length} onClick={() => { const g = guessColumns(headers); setF((p) => ({ ...p, mapping: g.mapping, conditions: p.conditions.length ? p.conditions : g.conditions })); toast.success("Filled in from your headings. Check them, then Save."); }}>
+                  <RefreshCw className="h-4 w-4" />Fill in from headings</button>}>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {FIELDS.map(([k, label, hint]) => (
                     <div key={k}><label className={lbl}>{label}</label>
