@@ -64,13 +64,13 @@ export const invoiceRecurring   = (id, body) => unwrap(financeApi.post(`/hr/recu
 export const financeClients     = (q) => unwrap(financeApi.get("/clients", { params: { q } }));
 export const financeAssignees   = () => unwrap(financeApi.get("/assignees"));
 
-// Payment vouchers ← Excel file (uploaded here, or sent live by the PC sync program)
+// Payment vouchers ← Excel file (uploaded here, or sent live by the macro in the file)
 export const getVoucherSheet     = () => unwrap(financeApi.get("/hr/vouchers/sheet"));
 export const uploadVoucherExcel  = (file) => unwrap(financeApi.post("/hr/vouchers/sheet/upload", file, {
   headers: { "Content-Type": "application/octet-stream", "x-file-name": encodeURIComponent(file.name), "x-file-modified": new Date(file.lastModified || Date.now()).toISOString() },
   timeout: 180000,
 }));
-export const getExcelPcProgram   = () => unwrap(financeApi.get("/hr/vouchers/sheet/pc-program"));
+export const getExcelMacro      = () => unwrap(financeApi.get("/hr/vouchers/sheet/macro"));
 export const resetExcelKey       = () => unwrap(financeApi.post("/hr/vouchers/sheet/reset-key"));
 export const saveVoucherSheet    = (body) => unwrap(financeApi.put("/hr/vouchers/sheet", body));
 export const previewVoucherSheet = (body) => unwrap(financeApi.post("/hr/vouchers/sheet/preview", body));

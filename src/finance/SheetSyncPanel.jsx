@@ -1,12 +1,12 @@
 // src/finance/SheetSyncPanel.jsx — Payment vouchers ← Excel file (live).
-// The Excel file comes from the PC sync program (sent every time it's saved)
+// The Excel file comes from a macro inside it (sent every time it's saved)
 // or is uploaded here. Say which column is which voucher field, set the
 // conditions a row must meet, check what would happen, and turn live sync on.
 // One row = one voucher. Vouchers stay editable here; a dashboard edit wins.
 import { useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { X, Loader2, Plus, Trash2, RefreshCw, CheckCircle2, AlertTriangle, Upload, Download, Monitor, KeyRound, FileSpreadsheet as SheetIcon } from "lucide-react";
-import { getVoucherSheet, saveVoucherSheet, previewVoucherSheet, syncVoucherSheet, uploadVoucherExcel, getExcelPcProgram, resetExcelKey } from "./hrApi";
+import { X, Loader2, Plus, Trash2, RefreshCw, CheckCircle2, AlertTriangle, Upload, Copy, Zap, KeyRound, FileSpreadsheet as SheetIcon } from "lucide-react";
+import { getVoucherSheet, saveVoucherSheet, previewVoucherSheet, syncVoucherSheet, uploadVoucherExcel, getExcelMacro, resetExcelKey } from "./hrApi";
 
 const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] outline-none focus:border-emerald-500 dark:border-[#2A3040] dark:bg-[#141925] dark:text-slate-100";
 const btnPrimary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50";
@@ -17,8 +17,6 @@ const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFract
 const fmtDay = (d) => (d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }) : "—");
 const ago = (d) => { if (!d) return "never"; const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 const when = (d) => (d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—");
-// The PC program checks in every 5 minutes while it runs
-const pcRunning = (pc) => !!pc?.lastSeen && Date.now() - new Date(pc.lastSeen) < 11 * 60000;
 
 const FIELDS = [
   ["key", "Row ID", "A column with a unique ID per row (entry no., voucher no.). Recommended: without it rows are matched by row number, so inserting or sorting rows mixes them up."],
@@ -65,6 +63,8 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
   const [sheet, setSheet] = useState(null);      // preview: { title, tabs, tab, headers, rows, totalRows, dryRun }
   const [busy, setBusy] = useState("");
   const fileRef = useRef(null);
+  const [macro, setMacro] = useState("");
+  const [showMacro, setShowMacro] = useState(false);
   const headers = sheet?.headers || [];
 
   useEffect(() => {
@@ -112,19 +112,17 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
     } catch (e) { toast.error(errMsg(e, "Could not upload the Excel file.")); }
     finally { setBusy(""); if (fileRef.current) fileRef.current.value = ""; }
   }
-  async function downloadProgram() {
-    setBusy("program");
-    try {
-      const d = await getExcelPcProgram();
-      const url = URL.createObjectURL(new Blob([d.content], { type: "application/octet-stream" }));
-      const a = document.createElement("a"); a.href = url; a.download = d.fileName; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-    } catch (e) { toast.error(errMsg(e, "Could not download the program.")); }
+  async function openMacro() {
+    if (showMacro) { setShowMacro(false); return; }
+    setBusy("macro");
+    try { setMacro((await getExcelMacro()).content); setShowMacro(true); }
+    catch (e) { toast.error(errMsg(e, "Could not load the macro.")); }
     finally { setBusy(""); }
   }
+  const copyMacro = () => navigator.clipboard?.writeText(macro).then(() => toast.success("Macro copied")).catch(() => toast.error("Couldn't copy: select the code and copy it by hand."));
   async function resetKey() {
-    if (!window.confirm("Make a new key? The PC sync program already installed stops working until you download it again and replace the old one.")) return;
-    try { await resetExcelKey(); setInfo((p) => ({ ...p, pc: { ...p.pc, lastSeen: null } })); toast.success("New key made. Download the program again."); }
+    if (!window.confirm("Make a new key? The macro already in your Excel file stops working until you paste the new one in its place.")) return;
+    try { await resetExcelKey(); setShowMacro(false); setMacro(""); toast.success("New key made. Copy the macro again and replace the old one in Excel."); }
     catch (e) { toast.error(errMsg(e, "Could not reset the key.")); }
   }
   async function check() {
@@ -189,7 +187,7 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-semibold">{info.file.fileName}</div>
                     <div className="text-[11.5px] opacity-80">
-                      {info.file.via === "pc" ? `Sent by the PC sync program${info.pc?.name ? ` (${info.pc.name})` : ""}` : `Uploaded${info.file.byName ? ` by ${info.file.byName}` : ""}`} {ago(info.file.receivedAt)}
+                      {info.file.via === "pc" ? `Sent from Excel when saved${info.pc?.name ? ` on ${info.pc.name}` : ""}` : `Uploaded${info.file.byName ? ` by ${info.file.byName}` : ""}`} {ago(info.file.receivedAt)}
                       {info.file.fileModifiedAt ? ` · saved in Excel ${when(info.file.fileModifiedAt)}` : ""}
                     </div>
                   </div>
@@ -201,31 +199,38 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
                   <SheetIcon className="mx-auto mb-2 h-7 w-7 text-emerald-600" />
                   <p className="text-[13px] font-medium">Drop your Excel file here, or</p>
                   <button className={`${btnPrimary} mt-2`} disabled={busy === "upload"} onClick={() => fileRef.current?.click()}>{busy === "upload" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Choose Excel file</button>
-                  <p className="mt-2 text-[11.5px] text-slate-500">.xlsx · or set up the PC sync program below and it arrives by itself</p>
+                  <p className="mt-2 text-[11.5px] text-slate-500">.xlsx / .xlsm · or add the macro below and it arrives by itself every time you save</p>
                 </div>
               )}
 
               <div className="rounded-lg border border-slate-200 dark:border-[#1F2533]">
                 <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
-                  <Monitor className="h-4 w-4 text-slate-500" />
-                  <span className="text-[13px] font-medium">Live from your PC</span>
-                  {pcRunning(info.pc)
-                    ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">Running{info.pc.name ? ` on ${info.pc.name}` : ""} · seen {ago(info.pc.lastSeen)}</span>
-                    : info.pc?.lastSeen
-                      ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">Not running · last seen {ago(info.pc.lastSeen)}</span>
-                      : <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">Not set up</span>}
-                  <button className={`${btnGhost} ml-auto`} disabled={busy === "program"} onClick={downloadProgram}>{busy === "program" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}Download PC sync program</button>
+                  <Zap className="h-4 w-4 text-amber-500" />
+                  <span className="text-[13px] font-medium">Live from Excel: send on every save</span>
+                  {info.pc?.lastSeen
+                    ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">Last sent {ago(info.pc.lastSeen)}{info.pc.name ? ` from ${info.pc.name}` : ""}</span>
+                    : <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">Not set up</span>}
+                  <button className={`${btnGhost} ml-auto`} disabled={busy === "macro"} onClick={openMacro}>{busy === "macro" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}{showMacro ? "Hide macro" : "Set up"}</button>
                 </div>
-                <div className="border-t border-slate-200 px-3 py-3 text-[12.5px] text-slate-600 dark:border-[#1F2533] dark:text-slate-300">
-                  <ol className="list-decimal space-y-1 pl-5">
-                    <li>Download the program on the <b>computer that has the Excel file</b> and keep it somewhere safe (for example Documents). If the browser warns about the file, choose <b>Keep</b>.</li>
-                    <li>Double-click <b>Skyup Excel Sync</b>. If Windows shows “Windows protected your PC”, click <b>More info → Run anyway</b> (once).</li>
-                    <li>Choose your Excel file, and answer <b>Y</b> to start it automatically with the PC.</li>
-                    <li>Keep its window open (minimise it). Every time you <b>save</b> the Excel file it's sent here within a few seconds. No Google or Microsoft account needed.</li>
-                  </ol>
-                  {info.pc?.path && <p className="mt-2 text-[11.5px] text-slate-500">Watching: <code>{info.pc.path}</code></p>}
-                  <button className="mt-2 inline-flex items-center gap-1 text-[11.5px] text-slate-500 hover:text-red-600" onClick={resetKey}><KeyRound className="h-3.5 w-3.5" />Lost the computer or shared the program by mistake? Make a new key</button>
-                </div>
+                {showMacro && (
+                  <div className="border-t border-slate-200 px-3 py-3 text-[12.5px] text-slate-600 dark:border-[#1F2533] dark:text-slate-300">
+                    <p className="mb-2">A small macro inside your Excel file sends it here every time you press <b>Save</b>. Nothing to install, and no Google or Microsoft account needed. Works in Excel 2013 or newer on Windows.</p>
+                    <ol className="list-decimal space-y-1 pl-5">
+                      <li>Open your Excel file. <b>File → Save As</b>, choose <b>Excel Macro-Enabled Workbook (*.xlsm)</b> and save. From now on use this .xlsm file.</li>
+                      <li>Press <b>Alt + F11</b>. On the left, double-click <b>ThisWorkbook</b> (under your file's name).</li>
+                      <li>Click <b>Copy macro</b> below, paste it into the empty white area, then close that window.</li>
+                      <li>Press <b>Save</b> in Excel. The bottom bar of Excel shows <b>“Skyup CRM: sent at …”</b> and the new copy appears above.</li>
+                      <li>Next time you open the file, if a yellow bar says macros are disabled, click <b>Enable Content</b> (Excel asks once).</li>
+                    </ol>
+                    <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100">{macro}</pre>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button className={btnPrimary} onClick={copyMacro}><Copy className="h-4 w-4" />Copy macro</button>
+                      <span className="text-[11px] text-slate-400">The macro holds your company's secret key: only put it in your own file.</span>
+                    </div>
+                    {info.pc?.path && <p className="mt-2 text-[11.5px] text-slate-500">Last sent from: <code>{info.pc.path}</code></p>}
+                    <button className="mt-2 inline-flex items-center gap-1 text-[11.5px] text-slate-500 hover:text-red-600" onClick={resetKey}><KeyRound className="h-3.5 w-3.5" />Shared the file with someone outside? Make a new key</button>
+                  </div>
+                )}
               </div>
 
               {sheet && (
@@ -321,7 +326,7 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
                 <label className="flex cursor-pointer items-start gap-3">
                   <input type="checkbox" className="mt-0.5 h-4 w-4 accent-emerald-600" checked={!!f.enabled} onChange={(e) => set("enabled", e.target.checked)} />
                   <span className="text-[13px]"><b>Keep vouchers in sync with the Excel file</b>
-                    <span className="block text-[12px] text-slate-500">Each time the file arrives (saved on the PC, or uploaded here) new rows become vouchers and changed rows update them. If a voucher was edited here, your edit is kept and the Excel change waits for you. Removed rows are flagged for you to cancel or keep.</span></span>
+                    <span className="block text-[12px] text-slate-500">Each time the file arrives (saved in Excel, or uploaded here) new rows become vouchers and changed rows update them. If a voucher was edited here, your edit is kept and the Excel change waits for you. Removed rows are flagged for you to cancel or keep.</span></span>
                 </label>
               </Section>
             </>)}
