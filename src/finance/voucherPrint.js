@@ -5,6 +5,7 @@
 // Online Payment, and the Particulars block (Prepared by / Authorised: POOJA;
 // "Amount received by" and signatures blank, by hand).
 import { SKYUP_LOGO, isSkyupCompany } from "../assets/skyupLogo";
+import { amountInWords } from "../utils/amountInWords";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const rs = (n) => Math.floor(Math.round((Number(n) || 0) * 100) / 100).toLocaleString("en-IN");
@@ -90,7 +91,7 @@ function oneVoucher(v, coIn) {
     </table>
     </div>
     <div class="box">
-      <div class="ln">RUPEES<span class="dots">${esc(wordsLine(v.amountInWords))}</span></div>
+      <div class="ln">RUPEES<span class="dots">${esc(wordsLine(v.payableTotal != null && v.payableTotal !== "" ? amountInWords(Number(v.payableTotal) || 0) : v.amountInWords))}</span></div>
       <div class="ln">CASH/Cheque No./ Online Payment :<span class="dots">${payLine(v)}</span></div>
     </div>
     <table class="sig">
@@ -113,7 +114,11 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   const docTitle = title || String(({ ...VOUCHER_LABELS, ...(list[0]?.labels || {}) }).doc);
   return `<!doctype html><html><head><meta charset="utf-8"><title>${docTitle.replace(/[<>&]/g, "")}</title>
 <style>
-  @page { size: ${paper}; margin: 7mm; }
+  /* Laid out at the voucher book's A5 size and printed enlarged to fill an A4
+     sheet (zoom 210/148). Page margin 0 also stops the browser printing its
+     date / title / "about:blank" in the corners. */
+  @page { size: A4; margin: 0; }
+  @media print { body { zoom: 1.4189; } .v { margin: 5mm 5mm 0; } }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { margin: 0; font-family: "Times New Roman", Times, serif; color: #111; font-size: 12.5px; }
   .v { position: relative; border: 1.2px solid #222; padding: 9px 0 0; break-after: page; page-break-after: always; overflow: hidden; }
@@ -138,8 +143,7 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   .grid th, .grid td { border: 1px solid #222; padding: 1px 5px; height: 7.6mm; vertical-align: middle; }
   .grid th { font-weight: 400; font-size: 13px; height: 6.8mm; }
   .grid tr > :first-child { border-left: 0; } .grid tr > :last-child { border-right: 0; }
-  .grid td.lbl { padding-right: 6px; text-align: right; white-space: nowrap; font-size: 12.5px; }
-  .grid td.lbl span { display: inline-block; min-width: 100px; text-align: left; }   /* as in the book: the three words start together, PAYABLE TOTAL ends by the Rs. column */
+  .grid td.lbl { padding-right: 6px; text-align: right; white-space: nowrap; font-size: 12.5px; }   /* each word ends at the right, next to the Rs. column */
   .r { text-align: right; } .c { text-align: center; }
   .grid td { word-break: break-word; }
   .grid tr.data td:nth-child(2), .grid tr.cont td:nth-child(2) { white-space: nowrap; overflow: hidden; }
@@ -160,8 +164,8 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   .sig tr > :first-child { border-left: 0; } .sig tr > :last-child { border-right: 0; } .sig tr:last-child > * { border-bottom: 0; }
   .stamp { position: absolute; z-index: 2; top: 42%; left: 50%; transform: translate(-50%, -50%) rotate(-18deg); border: 4px solid #c0392b; color: #c0392b;
            font: 800 36px Arial, sans-serif; padding: 4px 18px; opacity: .55; letter-spacing: 3px; }
-  @media screen { body { background: #e5e7eb; padding: 16px; } .v { background: #fff; max-width: 134mm; margin: 0 auto 16px; box-shadow: 0 2px 10px rgba(0,0,0,.2); } }
-  ${preview ? `.pv { background:#FEF3C7; border:1px solid #F59E0B; color:#92400E; padding:6px 10px; font: 12px Arial, sans-serif; max-width:134mm; margin:0 auto 8px; } @media print { .pv { display: none; } }` : ""}
+  @media screen { body { background: #e5e7eb; padding: 16px; } .v { background: #fff; max-width: 138mm; margin: 0 auto 16px; box-shadow: 0 2px 10px rgba(0,0,0,.2); } }
+  ${preview ? `.pv { background:#FEF3C7; border:1px solid #F59E0B; color:#92400E; padding:6px 10px; font: 12px Arial, sans-serif; max-width:138mm; margin:0 auto 8px; } @media print { .pv { display: none; } }` : ""}
 </style></head><body>
   ${preview ? `<div class="pv"><b>Preview — not saved yet.</b> This banner doesn't print.</div>` : ""}
   ${pages}
@@ -226,13 +230,25 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
           }
         });
       }
+      // Make each voucher exactly one sheet tall: spread the spare height over
+      // the ruled rows, so the voucher fills the paper like the book page.
+      function fill(limit){ document.querySelectorAll("section.v").forEach(function(v){
+        var spare = limit - v.getBoundingClientRect().height;
+        var rows = v.querySelectorAll(".grid tbody tr");
+        if (spare < 2 || !rows.length) return;
+        var add = spare / rows.length;
+        var hs = Array.prototype.map.call(rows, function(tr){ return tr.getBoundingClientRect().height; });
+        rows.forEach(function(tr, i){ tr.style.height = (hs[i] + add) + "px"; });
+        var over = v.getBoundingClientRect().height - limit;               // rounding: never spill onto a 2nd page
+        if (over > 0) rows.forEach(function(tr, i){ tr.style.height = (hs[i] + add - over / rows.length - 0.5) + "px"; });
+      }); }
       function run(){
         splitRows();
-        if (!fit(mm(${paper === "A5" ? 196 : 283}) - 4) && ${paper === "A5" ? "true" : "false"}) {
-          var st = document.createElement("style"); st.textContent = "@page { size: A4; margin: 10mm; } @media screen { .v { max-width: 190mm; } }"; document.head.appendChild(st);
+        if (!fit(mm(${paper === "A5" ? 200 : 283}) - 4) && ${paper === "A5" ? "true" : "false"}) {
+          var st = document.createElement("style"); st.textContent = "@page { size: A4; margin: 0; } @media print { body { zoom: 1; } .v { margin: 10mm 10mm 0; } } @media screen { .v { max-width: 190mm; } }"; document.head.appendChild(st);
           document.querySelectorAll("section.v").forEach(function(v){ v.classList.remove("compact", "tight"); });
-          fit(mm(277) - 4);
-        }
+          fit(mm(277) - 4); fill(mm(277) - 4);
+        } else fill(mm(${paper === "A5" ? 200 : 283}) - 4);
         ${preview ? "" : "setTimeout(function(){ window.print(); }, 300);"}
       }
       if (document.readyState === "complete") run(); else window.addEventListener("load", run);
