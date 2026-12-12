@@ -29,7 +29,11 @@ export default function FinancePanel() {
 
   if (!token) return <Navigate to="/finance/login" replace />;
 
-  const logout = () => { clearFinanceSession(); nav("/finance/login"); };
+  // Revoke the session on the server too, so a copied token stops working.
+  const logout = async () => {
+    try { await financeApi.post("/logout"); } catch { /* sign out locally anyway */ }
+    clearFinanceSession(); nav("/finance/login");
+  };
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-slate-900 dark:bg-[#0B0E14] dark:text-slate-100">

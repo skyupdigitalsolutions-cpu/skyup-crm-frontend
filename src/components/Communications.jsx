@@ -4459,9 +4459,15 @@ async function downloadInboxCsv(from, to) {
 }
 
 // compact = date picker + button only (chat sidebar); full = summary card (Reports tab)
-function InboxChatReport({ compact = false }) {
-  const [from, setFrom]       = useState(todayIST);
-  const [to, setTo]           = useState(todayIST);
+// When the Reports tab passes from/to, one date range drives the whole page.
+function InboxChatReport({ compact = false, from: fromProp, to: toProp, onRange }) {
+  const [fromOwn, setFromOwn] = useState(todayIST);
+  const [toOwn, setToOwn]     = useState(todayIST);
+  const shared = !compact && !!onRange;
+  const from  = shared ? fromProp : fromOwn;
+  const to    = shared ? toProp : toOwn;
+  const setFrom = (v) => (shared ? onRange(v, v > to ? v : to) : setFromOwn(v));
+  const setTo   = (v) => (shared ? onRange(v < from ? v : from, v) : setToOwn(v));
   const [busy, setBusy]       = useState(false);
   const [summary, setSummary] = useState(null);
   const [byAgent, setByAgent] = useState([]);
@@ -4573,6 +4579,8 @@ function WhatsAppReportsPanel() {
       setRows(fetchedRows);
       setSummary(res.data.summary || { sent: 0, failed: 0, skipped: 0 });
       setPagination((p) => ({ ...p, ...res.data.pagination, page }));
+      // Newer backend sends template totals for the whole range
+      if (Array.isArray(res.data.templates)) { setTemplateSummary(res.data.templates); return; }
 
       // Build per-template summary from the fetched rows (sent only)
       const tplMap = new Map();
@@ -4603,7 +4611,7 @@ function WhatsAppReportsPanel() {
     <div className="h-full overflow-y-auto rounded-2xl border border-[#E4E7EF] dark:border-[#262A38] bg-white dark:bg-[#1A1D27] p-4 sm:p-5">
 
       {/* Daily inbox chats (received + sent) — CSV download */}
-      <InboxChatReport />
+      <InboxChatReport from={dateFrom} to={dateTo} onRange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
 
       {/* Summary cards */}
       <div className="grid grid-cols-3 gap-3 mb-4">
@@ -4625,7 +4633,7 @@ function WhatsAppReportsPanel() {
       {templateSummary.length > 0 && (
         <div className="mb-4 rounded-xl border border-[#E4E7EF] dark:border-[#262A38] overflow-hidden">
           <div className="bg-[#F8F9FC] dark:bg-[#13161E] px-3 py-2 text-[10px] font-bold text-[#8B92A9] uppercase tracking-wide">
-            Templates Sent Today
+            Templates sent {dateFrom === dateTo ? (dateFrom === todayIST() ? "today" : `on ${dateFrom.split("-").reverse().join("-")}`) : `${dateFrom.split("-").reverse().join("-")} to ${dateTo.split("-").reverse().join("-")}`}
           </div>
           <div className="divide-y divide-[#F0F2FA] dark:divide-[#1E2130]">
             {templateSummary.map((t) => {
@@ -4670,8 +4678,6 @@ function WhatsAppReportsPanel() {
           <option value="failed">Failed</option>
           <option value="skipped">Skipped</option>
         </select>
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={FIELD_CLS + " w-auto"} />
-        <input type="date" value={dateTo}   onChange={(e) => setDateTo(e.target.value)}   className={FIELD_CLS + " w-auto"} />
       </div>
 
       {error && (

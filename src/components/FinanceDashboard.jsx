@@ -16,11 +16,14 @@ import { useState, useEffect, useCallback, useMemo, createContext, useContext } 
 import toast from "react-hot-toast";
 import {
   Search, Plus, X, Loader2, IndianRupee, CalendarClock, AlertTriangle, CheckCircle2,
-  Wallet, FileText, Trash2, Pencil, RefreshCw, Ban, RotateCcw, ChevronLeft, ChevronRight, UserPlus, Users, Hash, ExternalLink, Download, Settings,
+  Wallet, FileText, Trash2, Pencil, RefreshCw, Receipt, FolderKanban, Ban, RotateCcw, ChevronLeft, ChevronRight, UserPlus, Users, Hash, ExternalLink, Download, Settings,
+  Printer, Paperclip, ClipboardCheck, FileSpreadsheet,
 } from "lucide-react";
 import defaultApi from "../data/axiosConfig";
 import { inr, fmtDay, fmtDateTime, toInputDay, todayInput, errMsg } from "../utils/financeFormat";
 import { printInvoice } from "../utils/invoicePrint";
+import { printReceipt } from "../utils/receiptPrint";
+import { printWorkOrder } from "../utils/workOrderPrint";
 
 // The Finance Panel signs in separately from the CRM, so it passes its own axios
 // client; the Developer → Company → Finance tab uses the normal CRM session.
@@ -148,11 +151,31 @@ function CreateInvoiceModal({ base, assignees, meta, initialClient, onClose, onC
   const [searching, setSearching] = useState(false);
   const [f, setF] = useState({
     customerName: "", businessName: "", clientSource: "", referredBy: "", invoiceNumber: "", installmentsPlanned: "",
-    conversionDate: todayInput(), assignedTo: "", nextFollowUpDate: "", remark: "", description: "", payNow: "", payMethod: "UPI",
+    conversionDate: todayInput(), invoiceDate: todayInput(), assignedTo: "", nextFollowUpDate: "", remark: "", description: "", payNow: "", payMethod: "UPI", payReceipt: "",
   });
   const [rows, setRows] = useState([{ name: "", amount: "" }]);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
+  // Skyup: clients from project management
+  const [pmOn, setPmOn] = useState(false);
+  const [pmClient, setPmClient] = useState(null);
+  const [pmProject, setPmProject] = useState("");
+  useEffect(() => { api.get(`${base}/hr/pm/status`).then(({ data }) => setPmOn(!!data.enabled)).catch(() => setPmOn(false)); }, [api, base]);
+  useEffect(() => {
+    if (mode !== "pm" || pmClient) return undefined;
+    setSearching(true);
+    const t = setTimeout(async () => {
+      try { const { data } = await api.get(`${base}/hr/pm/clients`, { params: { q } }); setResults(data.clients || []); }
+      catch { setResults([]); }
+      finally { setSearching(false); }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [api, base, mode, pmClient, q]);
+  const pickProject = (id, from = pmClient) => {
+    setPmProject(id);
+    const p = (from?.projects || []).find((x) => x.pmId === id);
+    if (p && rows.length === 1 && !rows[0].name) setRows([{ name: p.title, amount: rows[0].amount }]);
+  };
 
   // existing-client search
   useEffect(() => {
@@ -169,19 +192,21 @@ function CreateInvoiceModal({ base, assignees, meta, initialClient, onClose, onC
   const submit = async (e) => {
     e.preventDefault();
     if (mode === "existing" && !client) { toast.error("Select the client first."); return; }
+    if (mode === "pm" && !pmClient) { toast.error("Select the project management client first."); return; }
     setBusy(true);
     try {
       const body = {
         invoiceNumber: f.invoiceNumber,
         services: rows.map((r) => ({ name: r.name, amount: Number(r.amount) })),
-        conversionDate: f.conversionDate, description: f.description,
+        conversionDate: f.conversionDate, invoiceDate: f.invoiceDate, description: f.description,
         installmentsPlanned: f.installmentsPlanned || undefined,
         assignedTo: f.assignedTo || undefined,
         nextFollowUpDate: f.nextFollowUpDate || undefined, remark: f.remark || undefined,
       };
       if (mode === "existing") body.clientId = client.clientId;
+      else if (mode === "pm") Object.assign(body, { pmClientId: pmClient.pmId, pmProjectId: pmProject || undefined });
       else Object.assign(body, { customerName: f.customerName, businessName: f.businessName, clientSource: f.clientSource, referredBy: f.referredBy });
-      if (Number(f.payNow) > 0) body.initialPayment = { amount: Number(f.payNow), method: f.payMethod };
+      if (Number(f.payNow) > 0) body.initialPayment = { amount: Number(f.payNow), method: f.payMethod, receiptNumber: f.payReceipt };
       const { data } = await api.post(base, body);
       toast.success(`Invoice ${data.invoice.invoiceNumber} created`);
       onCreated(data.invoice);
@@ -190,7 +215,7 @@ function CreateInvoiceModal({ base, assignees, meta, initialClient, onClose, onC
   };
 
   const tab = (k, label, Icon) => (
-    <button type="button" onClick={() => { setMode(k); if (k === "new") setClient(null); }} className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-semibold transition ${mode === k ? "bg-blue-600 text-white" : "bg-[#F0F2FA] dark:bg-[#262A38] text-[#4B5163] dark:text-[#B5BAD3]"}`}>
+    <button type="button" onClick={() => { setMode(k); setResults([]); if (k === "new") setClient(null); if (k !== "pm") { setPmClient(null); setPmProject(""); } }} className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-semibold transition ${mode === k ? "bg-blue-600 text-white" : "bg-[#F0F2FA] dark:bg-[#262A38] text-[#4B5163] dark:text-[#B5BAD3]"}`}>
       <Icon className="w-3.5 h-3.5" />{label}
     </button>
   );
@@ -201,7 +226,46 @@ function CreateInvoiceModal({ base, assignees, meta, initialClient, onClose, onC
         {/* 1 · client */}
         <section className="space-y-3">
           <h4 className="text-[12px] font-bold uppercase tracking-wide text-[#6B7280]">1 · Client</h4>
-          <div className="flex gap-2">{tab("new", "New client", UserPlus)}{tab("existing", "Existing client — add a new service", Users)}</div>
+          <div className="flex flex-wrap gap-2">{tab("new", "New client", UserPlus)}{tab("existing", "Existing client — add a new service", Users)}{pmOn && !initialClient && tab("pm", "From project management", FolderKanban)}</div>
+
+          {mode === "pm" && !pmClient && (
+            <div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#9DA3BB]" />
+                <input autoFocus className={`${inputCls} pl-8`} placeholder="Search project management clients or projects…" value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
+              <div className="mt-2 rounded-xl border border-[#E4E7EF] dark:border-[#262A38] max-h-56 overflow-y-auto divide-y divide-[#F0F2FA] dark:divide-[#1E2130]">
+                {searching && <p className="px-3 py-3 text-[12px] text-[#8B92A9]">Searching…</p>}
+                {!searching && results.length === 0 && <p className="px-3 py-3 text-[12px] text-[#8B92A9]">No clients found. Use “Sync from PM” on the Employees tab if a new client was just added there.</p>}
+                {results.map((c) => (
+                  <button type="button" key={c.pmId} onClick={() => { setPmClient(c); const open = (c.projects || []).filter((p) => !["completed", "cancelled"].includes(p.status)); if (open.length === 1) pickProject(open[0].pmId, c); }} className="w-full text-left px-3 py-2 hover:bg-[#F6F7FB] dark:hover:bg-[#1E2130]">
+                    <span className="block text-[13px] font-semibold text-[#0F1117] dark:text-[#F0F2FA]">{c.companyName || c.name}{!c.isActive && <span className="ml-1 text-[11px] font-normal text-[#8B92A9]">(inactive)</span>}</span>
+                    <span className="block text-[11px] text-[#8B92A9]">{[c.name !== c.companyName ? c.name : "", c.email, `${(c.projects || []).length} project${(c.projects || []).length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {mode === "pm" && pmClient && (
+            <div className="rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-[#132233] px-4 py-3 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-bold text-[#0F1117] dark:text-[#F0F2FA]">{pmClient.companyName || pmClient.name}</p>
+                  <p className="text-[11px] text-[#6B7280]">{[pmClient.name, pmClient.email, pmClient.phone, pmClient.gstNumber ? `GSTIN ${pmClient.gstNumber}` : ""].filter(Boolean).join(" · ")}</p>
+                  {pmClient.address && <p className="text-[11px] text-[#6B7280]">{pmClient.address}</p>}
+                </div>
+                <button type="button" className={btnGhost} onClick={() => { setPmClient(null); setPmProject(""); }}>Change</button>
+              </div>
+              <Field label="Project (optional)">
+                <select className={inputCls} value={pmProject} onChange={(e) => pickProject(e.target.value)}>
+                  <option value="">— Not for a specific project —</option>
+                  {(pmClient.projects || []).map((p) => <option key={p.pmId} value={p.pmId}>{p.title}{p.status ? ` (${p.status})` : ""}</option>)}
+                </select>
+              </Field>
+              <p className="text-[11px] text-[#6B7280]">Name, business, GSTIN and address are taken from project management. Source is set to “Project management”.</p>
+            </div>
+          )}
 
           {mode === "new" && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -252,6 +316,7 @@ function CreateInvoiceModal({ base, assignees, meta, initialClient, onClose, onC
           </Field>
           <Field label="Services *"><ServicesEditor rows={rows} setRows={setRows} options={meta.services} /></Field>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Invoice date" hint="Printed on the invoice"><input type="date" className={inputCls} value={f.invoiceDate} onChange={set("invoiceDate")} /></Field>
             <Field label="Date of conversion"><input type="date" className={inputCls} value={f.conversionDate} onChange={set("conversionDate")} /></Field>
             <Field label="Planned installments" hint="Optional, e.g. 4 → shows “1 of 4 paid”"><input type="number" min="1" max="120" className={inputCls} value={f.installmentsPlanned} onChange={set("installmentsPlanned")} /></Field>
           </div>
@@ -263,6 +328,7 @@ function CreateInvoiceModal({ base, assignees, meta, initialClient, onClose, onC
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Amount received now (₹)" hint="Optional first payment"><input type="number" min="0" step="0.01" className={inputCls} value={f.payNow} onChange={set("payNow")} /></Field>
             <Field label="Payment method"><select className={inputCls} value={f.payMethod} onChange={set("payMethod")}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select></Field>
+            {Number(f.payNow) > 0 && <Field label="Receipt no." hint="From your receipt series — needed to print the receipt"><input className={inputCls} value={f.payReceipt} maxLength={40} onChange={set("payReceipt")} placeholder="e.g. RCPT/26-27/015" /></Field>}
             <Field label="Next follow-up date"><input type="date" min={todayInput()} className={inputCls} value={f.nextFollowUpDate} onChange={set("nextFollowUpDate")} /></Field>
             <Field label="Follow-up owner" hint={mode === "existing" ? "Leave blank to keep the client's current owner" : ""}><AssigneeSelect assignees={assignees} value={f.assignedTo} onChange={(v) => setF((p) => ({ ...p, assignedTo: v }))} /></Field>
             <div className="sm:col-span-2"><Field label="Remark"><input className={inputCls} value={f.remark} onChange={set("remark")} /></Field></div>
@@ -335,15 +401,197 @@ function QuotationPanel({ q, accepted }) {
   );
 }
 
+// ── Documents: quotations, proposal files, proforma invoice, work order ──────
+const DOC_ROW = "flex flex-wrap items-center gap-2 px-3 py-2.5";
+const DOC_BTN = "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E4E7EF] dark:border-[#262A38] text-[12px] font-semibold text-[#4B5163] dark:text-[#B5BAD3] hover:bg-[#F6F7FB] dark:hover:bg-[#1E2130] disabled:opacity-50";
+
+function DocumentsPanel({ inv, seller, base, onInvoice }) {
+  const api = useContext(ApiCtx);
+  const [docs, setDocs] = useState(null);
+  const [pf, setPf] = useState(null);     // proforma form { number, date }
+  const [wo, setWo] = useState(null);     // work order form
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    api.get(`${base}/${inv._id}/documents`).then(({ data }) => setDocs(data)).catch(() => setDocs({ quotations: [], files: [] }));
+  }, [api, base, inv._id]);
+
+  const linkedQ = docs?.quotations?.find((q) => q.linked) || null;
+  const hasAmount = Number(inv.totalAmount) > 0;
+  const cancelled = inv.status === "cancelled";
+
+  // The quotation template is large — load it only when someone prints one.
+  // The window opens during the click so pop-up blockers allow it.
+  const printQuote = async (q) => {
+    if (q.source === "uploaded") { if (q.fileUrl) window.open(q.fileUrl, "_blank", "noopener"); return; }
+    const w = window.open("", "_blank");
+    try { const m = await import("./quotation/quotationTemplate"); m.printQuotation(q, w, { settings: docs?.quotationSettings || {} }); }
+    catch { if (w) w.close(); toast.error("Could not open the quotation"); }
+  };
+
+  const saveProforma = async (print) => {
+    if (!pf.number.trim()) { toast.error("Enter the proforma number."); return; }
+    const w = print ? window.open("", "_blank") : null;
+    setBusy("pf");
+    try {
+      const { data } = await api.put(`${base}/${inv._id}/proforma`, { proformaNumber: pf.number.trim(), proformaDate: pf.date });
+      onInvoice(data.invoice); setPf(null); toast.success("Proforma saved");
+      if (w) printInvoice({ invoice: data.invoice, seller: seller || {} }, w, { proforma: true });
+    } catch (e) { if (w) w.close(); toast.error(errMsg(e, "Could not save the proforma")); }
+    finally { setBusy(""); }
+  };
+
+  const openWo = () => {
+    const cur = inv.workOrder || {};
+    const fromQuote = linkedQ ? [
+      (linkedQ.paymentSchedule || []).map((r) => `${r.label}: ${inr(r.amount)}${r.percent ? ` (${r.percent}%)` : ""}${r.due ? ` — ${r.due}` : ""}`).join("\n"),
+      linkedQ.paymentTerms || "",
+    ].filter(Boolean).join("\n") : "";
+    setWo({
+      number: cur.number || "", date: toInputDay(cur.date) || todayInput(), startDate: toInputDay(cur.startDate) || "",
+      timeline: cur.timeline || "", paymentTerms: cur.updatedAt ? (cur.paymentTerms || "") : fromQuote,
+      scope: cur.scope || "", notes: cur.notes || "",
+    });
+  };
+  const saveWo = async (print) => {
+    const w = print ? window.open("", "_blank") : null;
+    setBusy("wo");
+    try {
+      const { data } = await api.put(`${base}/${inv._id}/work-order`, wo);
+      onInvoice(data.invoice); setWo(null); toast.success("Work order saved");
+      if (w) printWorkOrder({ invoice: data.invoice, seller: seller || {}, quotation: linkedQ }, w);
+    } catch (e) { if (w) w.close(); toast.error(errMsg(e, "Could not save the work order")); }
+    finally { setBusy(""); }
+  };
+
+  const proposals = (docs?.files || []);
+  return (
+    <section>
+      <h4 className="text-[12px] font-bold uppercase tracking-wide text-[#6B7280] mb-2">Documents</h4>
+      <div className="rounded-xl border border-[#E4E7EF] dark:border-[#262A38] divide-y divide-[#F0F2FA] dark:divide-[#1E2130] text-[13px]">
+        {/* Quotations */}
+        {docs === null ? (
+          <div className={DOC_ROW}><Loader2 className="w-4 h-4 animate-spin text-blue-600" /></div>
+        ) : docs.quotations.length === 0 ? (
+          <div className={DOC_ROW}><FileText className="w-4 h-4 text-[#9DA3BB]" /><span className="text-[#8B92A9]">No quotation for this client</span></div>
+        ) : docs.quotations.map((q) => (
+          <div key={q._id} className={DOC_ROW}>
+            <FileText className="w-4 h-4 text-blue-600" />
+            <span className="font-semibold">Quotation {q.number}</span>
+            <span className={`text-[11px] px-2 py-0.5 rounded-full font-semibold capitalize ${Q_STATUS[q.status] || Q_STATUS.draft}`}>{q.status}</span>
+            {q.linked && <span className="text-[11px] text-[#8B92A9]">used for this invoice</span>}
+            <span className="text-[12px] text-[#8B92A9]">{fmtDay(q.createdAt)} · {inr(q.grandTotal)}</span>
+            <button className={`${DOC_BTN} ml-auto`} onClick={() => printQuote(q)}>
+              {q.source === "uploaded" ? <><ExternalLink className="w-3.5 h-3.5" />Open file</> : <><Printer className="w-3.5 h-3.5" />Print</>}
+            </button>
+          </div>
+        ))}
+
+        {/* Proposal and other files uploaded on the lead */}
+        {proposals.map((f, i) => (
+          <div key={`${f.url}-${i}`} className={DOC_ROW}>
+            <Paperclip className={`w-4 h-4 ${f.type === "proposal" ? "text-violet-600" : "text-[#8B92A9]"}`} />
+            <span className="font-semibold">{f.type === "proposal" ? "Proposal" : "File"}</span>
+            <span className="min-w-0 truncate text-[#4B5168] dark:text-[#9DA3BB]">{f.name}</span>
+            {f.at && <span className="text-[12px] text-[#8B92A9]">{fmtDay(f.at)}</span>}
+            <a className={`${DOC_BTN} ml-auto`} href={f.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-3.5 h-3.5" />Open</a>
+          </div>
+        ))}
+        {docs && !proposals.length && inv.lead && (
+          <div className={DOC_ROW}><Paperclip className="w-4 h-4 text-[#9DA3BB]" /><span className="text-[#8B92A9]">No proposal uploaded on this lead</span></div>
+        )}
+
+        {/* Proforma invoice */}
+        <div className={DOC_ROW}>
+          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+          <span className="font-semibold">Proforma invoice</span>
+          {inv.proformaNumber
+            ? <span className="text-[12px] text-[#8B92A9]">{inv.proformaNumber} · {fmtDay(inv.proformaDate)}</span>
+            : <span className="text-[12px] text-[#8B92A9]">{hasAmount ? "Not made yet" : "Add the amounts first"}</span>}
+          <span className="ml-auto flex gap-1.5">
+            {inv.proformaNumber && <button className={DOC_BTN} disabled={!hasAmount} onClick={() => printInvoice({ invoice: inv, seller: seller || {} }, null, { proforma: true })}><Printer className="w-3.5 h-3.5" />Print</button>}
+            <button className={DOC_BTN} disabled={!hasAmount || cancelled} onClick={() => setPf({ number: inv.proformaNumber || "", date: toInputDay(inv.proformaDate) || todayInput() })}>
+              {inv.proformaNumber ? <><Pencil className="w-3.5 h-3.5" />Edit</> : <><Plus className="w-3.5 h-3.5" />Make proforma</>}
+            </button>
+          </span>
+        </div>
+        {pf && (
+          <div className="px-3 py-3 bg-[#F8F9FC] dark:bg-[#12141C]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Proforma number *" hint="From your own proforma series"><input className={inputCls} value={pf.number} autoFocus onChange={(e) => setPf({ ...pf, number: e.target.value })} placeholder="e.g. PI/26-27/012" /></Field>
+              <Field label="Proforma date"><input type="date" className={inputCls} value={pf.date} onChange={(e) => setPf({ ...pf, date: e.target.value })} /></Field>
+            </div>
+            <p className="text-[11.5px] text-[#8B92A9] mt-2">Prints the same amounts as this invoice, titled "Proforma invoice", for the client to pay against. When paid, add the invoice number as usual.</p>
+            <div className="flex justify-end gap-2 mt-3">
+              <button className={btnGhost} onClick={() => setPf(null)}>Cancel</button>
+              <button className={btnGhost} disabled={busy === "pf"} onClick={() => saveProforma(false)}>Save</button>
+              <button className={btnPrimary} disabled={busy === "pf"} onClick={() => saveProforma(true)}>{busy === "pf" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}Save &amp; print</button>
+            </div>
+          </div>
+        )}
+
+        {/* Work order */}
+        <div className={DOC_ROW}>
+          <ClipboardCheck className="w-4 h-4 text-amber-600" />
+          <span className="font-semibold">Work order</span>
+          {inv.workOrder?.updatedAt
+            ? <span className="text-[12px] text-[#8B92A9]">{inv.workOrder.number || "No number"} · {fmtDay(inv.workOrder.date)}{inv.workOrder.startDate ? ` · starts ${fmtDay(inv.workOrder.startDate)}` : ""}</span>
+            : <span className="text-[12px] text-[#8B92A9]">Not made yet</span>}
+          <span className="ml-auto flex gap-1.5">
+            {inv.workOrder?.updatedAt && <button className={DOC_BTN} onClick={() => printWorkOrder({ invoice: inv, seller: seller || {}, quotation: linkedQ })}><Printer className="w-3.5 h-3.5" />Print</button>}
+            <button className={DOC_BTN} disabled={cancelled || docs === null} onClick={openWo}>
+              {inv.workOrder?.updatedAt ? <><Pencil className="w-3.5 h-3.5" />Edit</> : <><Plus className="w-3.5 h-3.5" />Make work order</>}
+            </button>
+          </span>
+        </div>
+        {wo && (
+          <div className="px-3 py-3 bg-[#F8F9FC] dark:bg-[#12141C]">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="Work order number" hint="Optional"><input className={inputCls} value={wo.number} onChange={(e) => setWo({ ...wo, number: e.target.value })} placeholder="e.g. WO/26-27/004" /></Field>
+              <Field label="Date"><input type="date" className={inputCls} value={wo.date} onChange={(e) => setWo({ ...wo, date: e.target.value })} /></Field>
+              <Field label="Work starts on"><input type="date" className={inputCls} value={wo.startDate} onChange={(e) => setWo({ ...wo, startDate: e.target.value })} /></Field>
+            </div>
+            <div className="grid grid-cols-1 gap-3 mt-3">
+              <Field label="Completion / timeline" hint={linkedQ?.timeline?.length ? "The quotation's phases are printed too." : ""}><input className={inputCls} value={wo.timeline} onChange={(e) => setWo({ ...wo, timeline: e.target.value })} placeholder="e.g. 6–8 weeks from start date" /></Field>
+              <Field label="Payment terms" hint={linkedQ ? "Filled from the quotation's payment schedule. Change as needed." : ""}><textarea rows={3} className={inputCls} value={wo.paymentTerms} onChange={(e) => setWo({ ...wo, paymentTerms: e.target.value })} placeholder="e.g. 50% advance, 50% on completion" /></Field>
+              <Field label="Additional scope notes" hint={linkedQ ? "The quotation's items and deliverables are printed as the scope." : "This invoice's services are printed as the scope."}><textarea rows={2} className={inputCls} value={wo.scope} onChange={(e) => setWo({ ...wo, scope: e.target.value })} /></Field>
+              <Field label="Notes"><textarea rows={2} className={inputCls} value={wo.notes} onChange={(e) => setWo({ ...wo, notes: e.target.value })} /></Field>
+            </div>
+            <div className="flex justify-end gap-2 mt-3">
+              <button className={btnGhost} onClick={() => setWo(null)}>Cancel</button>
+              <button className={btnGhost} disabled={busy === "wo"} onClick={() => saveWo(false)}>Save</button>
+              <button className={btnPrimary} disabled={busy === "wo"} onClick={() => saveWo(true)}>{busy === "wo" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}Save &amp; print</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddService, onOpen }) {
   const api = useContext(ApiCtx);
   const [inv, setInv] = useState(null);
   const [seller, setSeller] = useState(null);           // invoice "from" block for downloads
   const [siblings, setSiblings] = useState([]);
   const [busy, setBusy] = useState("");
+  // Skyup: "Send to project management" (the only way a client goes to PM)
+  const [pmOn, setPmOn] = useState(false);
+  useEffect(() => { api.get(`${base}/hr/pm/status`).then(({ data }) => setPmOn(!!data.enabled)).catch(() => setPmOn(false)); }, [api, base]);
+  const sendToPm = async () => {
+    if (!window.confirm(`Send ${inv.businessName || inv.customerName} to project management?\n\nThis adds them as a client there with a project in "planning" (no tasks are assigned).`)) return;
+    setBusy("pm");
+    try {
+      const { data } = await api.post(`${base}/hr/pm/push/${id}`);
+      setInv(data.invoice); onChanged();
+      toast.success(`Sent to project management — client ${data.client?.action}${data.project ? `, project ${data.project.action}` : ""}`);
+    } catch (e) {
+      if (e?.response?.data?.invoice) setInv(e.response.data.invoice);
+      toast.error(errMsg(e, "Could not send to project management"));
+    } finally { setBusy(""); }
+  };
   const [edit, setEdit] = useState(null);                 // null | draft object
   const [numDraft, setNumDraft] = useState("");
-  const [pay, setPay] = useState({ amount: "", paidOn: todayInput(), method: "UPI", reference: "", next: "" });
+  const [pay, setPay] = useState({ amount: "", paidOn: todayInput(), method: "UPI", reference: "", receiptNumber: "", next: "" });
   const [fu, setFu] = useState({ date: "", remark: "" });
   const [remark, setRemark] = useState("");
 
@@ -377,14 +625,32 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
 
   const addPayment = async (e) => {
     e.preventDefault();
-    const body = { amount: Number(pay.amount), paidOn: pay.paidOn, method: pay.method, reference: pay.reference };
+    const body = { amount: Number(pay.amount), paidOn: pay.paidOn, method: pay.method, reference: pay.reference, receiptNumber: pay.receiptNumber };
     if (pay.next) body.nextFollowUpDate = pay.next;
     const ok = await run("pay", () => api.post(`${base}/${id}/payments`, body), "Payment recorded");
-    if (ok) setPay({ amount: "", paidOn: todayInput(), method: "UPI", reference: "", next: "" });
+    if (ok) setPay({ amount: "", paidOn: todayInput(), method: "UPI", reference: "", receiptNumber: "", next: "" });
+  };
+
+  // Print a payment receipt. Without a receipt number, ask for it first (saved on the payment).
+  const receipt = async (p) => {
+    let pay0 = p;
+    if (!p.receiptNumber) {
+      const n = window.prompt(`Receipt number for the ${inr(p.amount)} payment on ${fmtDay(p.paidOn)}?\n(From your receipt series, e.g. RCPT/26-27/015)`, "");
+      if (n === null || !n.trim()) return;
+      setBusy("rcpt");
+      try {
+        const { data } = await api.put(`${base}/${id}/payments/${p._id}`, { receiptNumber: n.trim() });
+        setInv(data.invoice); onChanged();
+        pay0 = (data.invoice.payments || []).find((x) => String(x._id) === String(p._id)) || p;
+        toast.success("Receipt number saved");
+      } catch (e) { toast.error(errMsg(e)); return; }
+      finally { setBusy(""); }
+    }
+    printReceipt({ invoice: { ...inv, payments: inv.payments.map((x) => (String(x._id) === String(pay0._id) ? pay0 : x)) }, payment: pay0, seller: seller || {} });
   };
 
   const openEdit = () => setEdit({
-    invoiceNumber: inv.invoiceNumber || "", customerName: inv.customerName, businessName: inv.businessName || "",
+    invoiceNumber: inv.invoiceNumber || "", invoiceDate: toInputDay(inv.invoiceDate || (inv.invoiceNumber ? inv.createdAt : null)), customerName: inv.customerName, businessName: inv.businessName || "",
     clientGSTIN: inv.clientGSTIN || "", clientAddress: inv.clientAddress || "",
     clientSource: inv.clientSource || "", referredBy: inv.referredBy || "",
     installmentsPlanned: inv.installmentsPlanned || "", conversionDate: toInputDay(inv.conversionDate), assignedTo: inv.assignedTo || "",
@@ -402,6 +668,7 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
       services: edit.rows.map((r) => ({ name: r.name, amount: Number(r.amount) })),
     };
     if (edit.invoiceNumber.trim()) body.invoiceNumber = edit.invoiceNumber;
+    if (edit.invoiceDate) body.invoiceDate = edit.invoiceDate;
     const ok = await run("edit", () => api.put(`${base}/${id}`, body), "Invoice updated");
     if (ok) setEdit(null);
   };
@@ -431,6 +698,26 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
           </div>
         </div>
 
+        {inv.pmClientId ? (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[12px] text-sky-800 dark:border-sky-900/40 dark:bg-sky-950/20 dark:text-sky-200">
+            Linked to project management{inv.pmProjectId ? " — client and project" : " — client"}{inv.pmPushedAt ? ` (since ${fmtDay(inv.pmPushedAt)})` : ""}.
+          </div>
+        ) : pmOn && !cancelled ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[12px] text-sky-800 dark:border-sky-900/40 dark:bg-sky-950/20 dark:text-sky-200">
+            <span className="min-w-0 flex-1">{inv.pmPushError ? <span className="text-amber-700 dark:text-amber-300">{inv.pmPushError}</span> : "Not in project management yet."}</span>
+            <button className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-sky-700 disabled:opacity-60" disabled={busy === "pm"} onClick={sendToPm}>
+              {busy === "pm" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderKanban className="w-3.5 h-3.5" />}Send to project management
+            </button>
+          </div>
+        ) : null}
+
+        {cancelled && (
+          <div className="rounded-xl border border-gray-300 dark:border-[#262A38] bg-gray-50 dark:bg-[#12141C] px-4 py-3 text-[12.5px] text-[#4B5163] dark:text-[#B5BAD3]">
+            <b>Cancelled</b>{inv.cancelledAt ? ` on ${fmtDay(inv.cancelledAt)}` : ""}{inv.cancelReason ? ` — ${inv.cancelReason}` : ""}
+            {inv.paidAmount > 0 && <span className="block mt-1 text-amber-700 dark:text-amber-300">{inr(inv.paidAmount)} was received on this invoice and is not counted in Collected while it is cancelled.</span>}
+          </div>
+        )}
+
         {/* invoice number — typed in by hand */}
         {!inv.invoiceNumber && !cancelled && (
           <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-[#2D1F00] px-4 py-3">
@@ -445,6 +732,8 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
         )}
 
         <QuotationPanel q={inv.quotationInfo} accepted={inv.quotationAccepted} />
+
+        <DocumentsPanel inv={inv} seller={seller} base={base} onInvoice={(x) => { setInv(x); onChanged(); }} />
 
         {/* services */}
         <section>
@@ -481,13 +770,18 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
             <div className="rounded-xl border border-[#E4E7EF] dark:border-[#262A38] divide-y divide-[#F0F2FA] dark:divide-[#1E2130]">
               {inv.payments.map((p) => (
                 <div key={p._id} className="px-3 py-2 flex items-center justify-between gap-2 text-[13px]">
-                  <div>
+                  <div className="min-w-0">
                     <span className="font-semibold">{inr(p.amount)}</span>
                     <span className="text-[#8B92A9]"> · {fmtDay(p.paidOn)}{p.method ? ` · ${p.method}` : ""}{p.reference ? ` · ${p.reference}` : ""}</span>
+                    <span className="block text-[11.5px] text-[#8B92A9]">{p.receiptNumber ? <>Receipt no. <b className="text-[#4B5163] dark:text-[#B5BAD3]">{p.receiptNumber}</b></> : "No receipt no. yet"}</span>
                   </div>
-                  <button title="Remove payment" className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-950/30" onClick={() => { if (window.confirm(`Remove this ${inr(p.amount)} payment?`)) run("del", () => api.delete(`${base}/${id}/payments/${p._id}`), "Payment removed"); }}>
+                  <span className="flex shrink-0 items-center gap-1">
+                  <button title={p.receiptNumber ? "Print receipt" : "Add the receipt number, then print"} className="inline-flex items-center gap-1 rounded-lg border border-[#E4E7EF] px-2 py-1 text-[11.5px] font-semibold text-[#4B5163] hover:bg-[#F6F7FB] dark:border-[#262A38] dark:text-[#B5BAD3] dark:hover:bg-[#1E2130]"
+                          onClick={() => receipt(p)}><Receipt className="w-3.5 h-3.5" />Receipt</button>
+                  {!cancelled && <button title="Remove payment" className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-950/30" onClick={() => { if (window.confirm(`Remove this ${inr(p.amount)} payment?`)) run("del", () => api.delete(`${base}/${id}/payments/${p._id}`), "Payment removed"); }}>
                     <Trash2 className="w-3.5 h-3.5 text-red-500" />
-                  </button>
+                  </button>}
+                  </span>
                 </div>
               ))}
             </div>
@@ -495,9 +789,10 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
           {!cancelled && !paid && inv.totalAmount > 0 && (
             <form onSubmit={addPayment} className="mt-3 grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
               <div className="sm:col-span-2"><Field label="Amount received (₹)"><input required type="number" min="0.01" step="0.01" max={inv.balance} className={inputCls} value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} placeholder={`up to ${inv.balance}`} /></Field></div>
-              <div className="sm:col-span-2"><Field label="Date"><input type="date" className={inputCls} value={pay.paidOn} onChange={(e) => setPay({ ...pay, paidOn: e.target.value })} /></Field></div>
+              <div className="sm:col-span-2"><Field label="Date"><input type="date" max={todayInput()} className={inputCls} value={pay.paidOn} onChange={(e) => setPay({ ...pay, paidOn: e.target.value })} /></Field></div>
               <div className="sm:col-span-2"><Field label="Method"><select className={inputCls} value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select></Field></div>
               <div className="sm:col-span-2"><Field label="Reference"><input className={inputCls} value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder="Txn / cheque no." /></Field></div>
+              <div className="sm:col-span-2"><Field label="Receipt no."><input className={inputCls} value={pay.receiptNumber} maxLength={40} onChange={(e) => setPay({ ...pay, receiptNumber: e.target.value })} placeholder="e.g. RCPT/26-27/015" /></Field></div>
               <div className="sm:col-span-2"><Field label="Next follow-up"><input type="date" min={todayInput()} className={inputCls} value={pay.next} onChange={(e) => setPay({ ...pay, next: e.target.value })} /></Field></div>
               <div className="sm:col-span-2"><button disabled={busy === "pay"} className={`${btnPrimary} w-full`}>{busy === "pay" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}Add payment</button></div>
             </form>
@@ -559,14 +854,17 @@ function InvoiceDrawer({ id, base, assignees, meta, onClose, onChanged, onAddSer
         <div className="flex justify-end">
           {cancelled
             ? <button className={btnGhost} onClick={() => run("re", () => api.post(`${base}/${id}/reopen`), "Invoice reopened")}><RotateCcw className="w-3.5 h-3.5" />Reopen invoice</button>
-            : <button className={`${btnGhost} text-red-600`} onClick={() => { const reason = window.prompt("Reason for cancelling this invoice? (optional)"); if (reason !== null) run("cx", () => api.post(`${base}/${id}/cancel`, { reason }), "Invoice cancelled"); }}><Ban className="w-3.5 h-3.5" />Cancel invoice</button>}
+            : <button className={`${btnGhost} text-red-600`} onClick={() => { const reason = window.prompt(`${inv.paidAmount > 0 ? `${inr(inv.paidAmount)} has already been received on this invoice. Cancelling removes it from Collected and from the lead's revenue.\n\n` : ""}Reason for cancelling this invoice? (optional)`); if (reason !== null) run("cx", () => api.post(`${base}/${id}/cancel`, { reason }), "Invoice cancelled"); }}><Ban className="w-3.5 h-3.5" />Cancel invoice</button>}
         </div>
       </div>
 
       {edit && (
         <Modal title="Edit invoice" onClose={() => setEdit(null)} wide>
           <form onSubmit={saveEdit} className="space-y-4">
-            <Field label="Invoice number" hint="Typed by hand — must be unique."><input className={inputCls} value={edit.invoiceNumber} onChange={(e) => setEdit({ ...edit, invoiceNumber: e.target.value })} placeholder="Not added yet" /></Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Invoice number" hint="Typed by hand — must be unique."><input className={inputCls} value={edit.invoiceNumber} onChange={(e) => setEdit({ ...edit, invoiceNumber: e.target.value })} placeholder="Not added yet" /></Field>
+              <Field label="Invoice date" hint="Printed on the invoice"><input type="date" className={inputCls} value={edit.invoiceDate} onChange={(e) => setEdit({ ...edit, invoiceDate: e.target.value })} /></Field>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Customer name"><input required className={inputCls} value={edit.customerName} onChange={(e) => setEdit({ ...edit, customerName: e.target.value })} /></Field>
               <Field label="Business name"><input className={inputCls} value={edit.businessName} onChange={(e) => setEdit({ ...edit, businessName: e.target.value })} /></Field>
@@ -624,6 +922,17 @@ function InvoiceSettingsModal({ base, onClose }) {
       {!f ? <div className="py-10 text-center"><Loader2 className="w-5 h-5 animate-spin text-blue-600 inline" /></div> : (
         <form onSubmit={save} className="space-y-4">
           <p className="text-[12px] text-[#8B92A9]">Printed on every downloaded invoice. Blank fields use your company profile{preview?.name ? ` (${preview.name})` : ""}.</p>
+          <label className="flex items-start gap-3 rounded-xl border border-[#E4E7EF] dark:border-[#262A38] px-3 py-2.5 cursor-pointer">
+            <input type="checkbox" className="mt-0.5 w-4 h-4 accent-blue-600" checked={f.useLetterhead !== false} onChange={(e) => setF((p) => ({ ...p, useLetterhead: e.target.checked }))} />
+            <span className="text-[13px]">
+              <span className="font-semibold text-[#0F1117] dark:text-[#F0F2FA]">Print on company letterhead</span>
+              <span className="block text-[12px] text-[#8B92A9]">
+                {preview?.letterheadAvailable
+                  ? "Invoices, proforma invoices and work orders use the letterhead from Quotations → Settings (same margins). Its header replaces the logo and address block below."
+                  : "No letterhead uploaded yet. Upload it in Quotations → Settings → Letterhead; invoices, proformas and work orders will then use it."}
+              </span>
+            </span>
+          </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Legal / business name"><input className={inputCls} value={f.legalName} onChange={set("legalName")} placeholder={preview?.name || "Acme Digital Pvt Ltd"} maxLength={120} /></Field>
             <Field label="Your GSTIN"><input className={inputCls} value={f.gstin} onChange={set("gstin")} placeholder="29ABCDE1234F1Z5" maxLength={20} /></Field>
@@ -747,7 +1056,7 @@ export default function FinanceDashboard({ basePath = "/finance", embedded = fal
             </thead>
             <tbody className="divide-y divide-[#F0F2FA] dark:divide-[#1E2130]">
               {loading && !data && <tr><td colSpan={10} className="py-12 text-center"><Loader2 className="w-5 h-5 animate-spin text-blue-600 inline" /></td></tr>}
-              {data && data.invoices.length === 0 && <tr><td colSpan={10} className="py-12 text-center text-[#8B92A9]">No invoices match. Leads appear here automatically once they reach a converted status.</td></tr>}
+              {data && data.invoices.length === 0 && <tr><td colSpan={10} className="py-12 text-center text-[#8B92A9]">{f.status !== "all" || dq || f.assignedTo || f.clientSource || f.from || f.to ? "No invoices match these filters." : "No invoices yet. Leads appear here automatically once they reach a converted status, or click New invoice."}</td></tr>}
               {data?.invoices.map((inv) => (
                 <tr key={inv._id} onClick={() => setOpenId(inv._id)} className="cursor-pointer hover:bg-[#F6F7FB] dark:hover:bg-[#1E2130] transition">
                   <td className="px-4 py-3 whitespace-nowrap">{inv.invoiceNumber ? <span className="font-semibold text-blue-600">{inv.invoiceNumber}</span> : <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-[#2D1F00] text-amber-700 dark:text-amber-300 text-[11px] font-semibold">Add number</span>}</td>

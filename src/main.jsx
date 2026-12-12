@@ -6,6 +6,11 @@ import { ThemeProvider } from "./context/ThemeContext.jsx";
 import { CartProvider } from "./context/CartContext.jsx";
 import { Toaster } from "react-hot-toast";
 import { reloadOnceForChunkError } from "./utils/chunkReload";
+import { installFieldEnhancer } from "./utils/fieldEnhancer";
+
+// App-styled pop-ups for every dropdown and date field (mouse screens only;
+// phones keep their native pickers). Fields stay normal <select>/<input>.
+installFieldEnhancer();
 
 // Vite fires this when a lazy chunk (or its CSS) fails to preload — usually
 // because a new deploy removed the old hashed files. Reload once to fetch the

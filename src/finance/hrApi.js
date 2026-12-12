@@ -47,3 +47,31 @@ export const updateCredential = (id, body) => unwrap(financeApi.put(`/hr/credent
 export const deleteCredential = (id) => unwrap(financeApi.delete(`/hr/credentials/${id}`));
 export const revealCredential = (id, field) => unwrap(financeApi.post(`/hr/credentials/${id}/reveal`, { field }));
 export const credentialLog    = (id) => unwrap(financeApi.get(`/hr/credentials/${id}/log`));
+
+// Project management link (Skyup only; status.enabled is false elsewhere)
+export const pmStatus     = () => unwrap(financeApi.get("/hr/pm/status"));
+export const pmSync       = () => unwrap(financeApi.post("/hr/pm/sync"));
+export const pmAttendance = (employee, month) => unwrap(financeApi.get("/hr/pm/attendance", { params: { employee, month } }));
+export const pmClients    = (q) => unwrap(financeApi.get("/hr/pm/clients", { params: { q } }));
+
+// Recurring billing (client charges that repeat; reminded, invoiced on click)
+export const listRecurring      = (params) => unwrap(financeApi.get("/hr/recurring", { params }));
+export const createRecurring    = (body) => unwrap(financeApi.post("/hr/recurring", body));
+export const updateRecurring    = (id, body) => unwrap(financeApi.put(`/hr/recurring/${id}`, body));
+export const deleteRecurring    = (id) => unwrap(financeApi.delete(`/hr/recurring/${id}`));
+export const setRecurringStatus = (id, status, dates) => unwrap(financeApi.post(`/hr/recurring/${id}/status`, { status, ...(dates || {}) }));
+export const invoiceRecurring   = (id, body) => unwrap(financeApi.post(`/hr/recurring/${id}/invoice`, body));
+export const financeClients     = (q) => unwrap(financeApi.get("/clients", { params: { q } }));
+export const financeAssignees   = () => unwrap(financeApi.get("/assignees"));
+
+// Payment vouchers ↔ Google Sheet (live sync)
+export const getVoucherSheet     = () => unwrap(financeApi.get("/hr/vouchers/sheet"));
+export const saveVoucherSheet    = (body) => unwrap(financeApi.put("/hr/vouchers/sheet", body));
+export const previewVoucherSheet = (body) => unwrap(financeApi.post("/hr/vouchers/sheet/preview", body));
+export const syncVoucherSheet    = () => unwrap(financeApi.post("/hr/vouchers/sheet/sync"));
+export const reviewSheetVoucher  = (id, action) => unwrap(financeApi.post(`/hr/vouchers/${id}/sheet-review`, { action }));
+
+// Reports from the Google Sheet + hand-made vouchers
+export const voucherReport  = (params) => unwrap(financeApi.get("/hr/vouchers/reports", { params }));
+export const reportHeads    = () => unwrap(financeApi.get("/hr/vouchers/reports/heads"));
+export const setReportHead  = (body) => unwrap(financeApi.put("/hr/vouchers/reports/heads", body));

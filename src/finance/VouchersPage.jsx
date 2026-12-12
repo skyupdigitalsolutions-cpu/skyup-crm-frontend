@@ -6,9 +6,11 @@
 // names and signatures by hand.
 import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
-import { Plus, Trash2, Loader2, Printer, Eye, Pencil, Ban, Search, X, FileText } from "lucide-react";
-import { listVouchers, createVoucher, updateVoucher, cancelVoucher, getCompanyDetails } from "./hrApi";
-import { printVoucher } from "./voucherPrint";
+import { Plus, Trash2, Loader2, Printer, Eye, Pencil, Ban, Search, X, FileText, FileSpreadsheet, AlertTriangle, BarChart3, Files } from "lucide-react";
+import { listVouchers, createVoucher, updateVoucher, cancelVoucher, getCompanyDetails, getVoucherSheet, reviewSheetVoucher } from "./hrApi";
+import SheetSyncPanel from "./SheetSyncPanel";
+import { printVoucher, printVouchers } from "./voucherPrint";
+import VoucherReports from "./VoucherReports";
 import { amountInWords } from "../utils/amountInWords";
 
 const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] outline-none focus:border-emerald-500 dark:border-[#2A3040] dark:bg-[#141925] dark:text-slate-100";
@@ -22,7 +24,7 @@ const toDay = (d) => (d ? new Date(new Date(d).getTime() + 330 * 60000).toISOStr
 const fmtDay = (d) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 const errMsg = (e, f) => e?.response?.data?.message || f;
 
-const DEFAULT_HEADS = ["Office Expenses", "Salary", "Rent", "Electricity", "Internet & Phone", "Travel & Conveyance", "Printing & Stationery",
+const DEFAULT_HEADS = ["Office Expenses", "Salary", "Professional Tax Returns Employer", "GST Payment", "TDS Payment", "Rent", "Electricity", "Internet & Phone", "Travel & Conveyance", "Printing & Stationery",
   "Marketing & Advertising", "Vendor / Freelancer Payment", "Software & Subscriptions", "Repairs & Maintenance", "Staff Welfare", "Petty Cash", "Professional Fees"];
 const MODES = [["cash", "Cash"], ["cheque", "Cheque"], ["online", "Online payment"]];
 
@@ -52,12 +54,66 @@ export default function VouchersPage() {
   const [form, setForm] = useState(blankForm);
   const [busy, setBusy] = useState(false);
   const [copies, setCopies] = useState("one");    // "one" | "two" (Original + Duplicate)
+  const [tab, setTab] = useState("list");          // "list" | "reports"
+  // Print a whole month of vouchers in one window → one PDF
+  const thisMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()).slice(0, 7);
+  const [printMonth, setPrintMonth] = useState(thisMonth);
+  const [printingMonth, setPrintingMonth] = useState(false);
+  const monthChoices = (() => { const out = []; let [y, m] = thisMonth.split("-").map(Number);
+    for (let i = 0; i < 24; i++) { out.push(`${y}-${String(m).padStart(2, "0")}`); m--; if (!m) { m = 12; y--; } } return out; })();
+  const monthLabel = (k) => new Date(`${k}-15T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  // Google Sheet live sync: settings window, status + "needs a decision" counts, review filter
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheet, setSheet] = useState(null);
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const loadSheet = () => getVoucherSheet().then(setSheet).catch(() => {});
+  useEffect(() => { loadSheet(); }, []);
 
   const load = async () => {
-    try { setData(await listVouchers(Object.fromEntries(Object.entries(filters).filter(([, v]) => v)))); }
+    try { setData(await listVouchers({ ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), ...(reviewOnly ? { review: "sheet" } : {}) })); }
     catch (e) { setData({ vouchers: [], heads: [], summary: { count: 0, payable: 0 } }); toast.error(errMsg(e, "Could not load vouchers.")); }
   };
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filters.from, filters.to]);
+  // Search filters as you type (debounced); clearing it shows every voucher again.
+  useEffect(() => {
+    const t = setTimeout(load, filters.search ? 350 : 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.from, filters.to, filters.search, reviewOnly]);
+  // Live: while the sheet sync is on, refresh the list every minute (not while editing)
+  const live = !!sheet?.config?.enabled;
+  useEffect(() => {
+    if (!live || editing) return;
+    const t = setInterval(() => { load(); loadSheet(); }, 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, editing, filters.from, filters.to, filters.search, reviewOnly]);
+  const decide = async (v, action, okMsg) => {
+    try { const d = await reviewSheetVoucher(v._id, action); setSheet((p) => (p ? { ...p, review: d.review } : p)); toast.success(okMsg); load(); }
+    catch (e) { toast.error(errMsg(e, "Could not update the voucher.")); }
+  };
+  const needs = (sheet?.review?.missing || 0) + (sheet?.review?.changed || 0);
+  const printWholeMonth = async () => {
+    const [y, m] = printMonth.split("-").map(Number);
+    const from = `${printMonth}-01`, to = `${printMonth}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+    const win = window.open("", "_blank");          // open now, so the pop-up isn't blocked after the wait
+    setPrintingMonth(true);
+    try {
+      const d = await listVouchers({ from, to });
+      const list = (d.vouchers || []).filter((v) => v.status !== "cancelled")
+        .sort((a, b) => (new Date(a.voucherDate) - new Date(b.voucherDate)) || ((a.seq || 0) - (b.seq || 0)));
+      if (!list.length) { if (win) win.close(); toast.error(`No vouchers in ${monthLabel(printMonth)}.`); return; }
+      printVouchers(list, company, { copies: copyList, title: `Payment vouchers — ${monthLabel(printMonth)}` }, win);
+      toast.success(`${list.length} voucher${list.length === 1 ? "" : "s"} ready. Choose "Save as PDF" in the print window for one PDF.`);
+    } catch (e) { if (win) win.close(); toast.error(errMsg(e, "Could not load the vouchers.")); }
+    finally { setPrintingMonth(false); }
+  };
+  const tabs = (
+    <div className="mb-3 flex gap-1.5">
+      {[["list", "Vouchers", FileText], ["reports", "Reports", BarChart3]].map(([k, l, Icon]) => (
+        <button key={k} onClick={() => setTab(k)} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-semibold ${tab === k ? "bg-emerald-600 text-white" : "border border-slate-300 text-slate-600 hover:bg-slate-50 dark:border-[#2A3040] dark:text-slate-300 dark:hover:bg-[#1A2030]"}`}><Icon className="h-4 w-4" />{l}</button>
+      ))}
+    </div>
+  );
   useEffect(() => { getCompanyDetails().then(setCompany).catch(() => {}); }, []);
 
   const t = useMemo(() => totalsOf(form), [form]);
@@ -157,7 +213,7 @@ export default function VouchersPage() {
                 </div></div>
               {form.paymentMode !== "cash" && (
                 <div><label className={lbl}>{form.paymentMode === "cheque" ? "Cheque number *" : "Payment reference (UTR / UPI ref) *"}</label>
-                  <input className={inputCls} value={form.paymentRef} maxLength={120} onChange={(e) => set("paymentRef", e.target.value)} /></div>
+                  <input className={inputCls} value={form.paymentRef} maxLength={120} onChange={(e) => set("paymentRef", e.target.value)} placeholder={form.paymentMode === "cheque" ? "000123" : "UPI - 628399457014"} /></div>
               )}
             </div>
             <div className="self-start rounded-xl bg-slate-50 p-3 text-[13px] dark:bg-[#141925]">
@@ -168,11 +224,11 @@ export default function VouchersPage() {
             </div>
           </div>
 
-          <p className="text-[12px] text-slate-500">"Amount received by", "Voucher prepared by" and "Authorised person" are left blank on the printed voucher for names and signatures.</p>
+          <p className="text-[12px] text-slate-500">The printed voucher shows POOJA as "Voucher prepared by" and "Authorised person"; "Amount received by" and all signatures are left blank to fill by hand.</p>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <select className={`${inputCls} w-auto`} value={copies} onChange={(e) => setCopies(e.target.value)} title="Copies to print">
+          <select className={`${inputCls.replace("w-full", "w-auto")}`} value={copies} onChange={(e) => setCopies(e.target.value)} title="Copies to print">
             <option value="one">Print 1 copy</option><option value="two">Print 2 copies</option>
           </select>
           <div className="ml-auto flex gap-2">
@@ -185,30 +241,81 @@ export default function VouchersPage() {
     );
   }
 
+  // ── reports ──
+  if (tab === "reports") return <div>{tabs}<VoucherReports /></div>;
+
   // ── list ──
   const list = data?.vouchers;
   return (
     <div>
+      {tabs}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input className={`${inputCls} w-60 pl-8`} placeholder="Search no., head, details, ref…" value={filters.search}
+          <input className={`${inputCls.replace("w-full", "w-60")} pl-8`} placeholder="Search no., head, details, ref…" value={filters.search}
                  onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") load(); }} />
         </div>
-        <input type="date" className={`${inputCls} w-auto`} value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} title="From" />
-        <input type="date" className={`${inputCls} w-auto`} value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} title="To" />
-        <select className={`${inputCls} w-auto`} value={copies} onChange={(e) => setCopies(e.target.value)} title="Copies to print">
+        <input type="date" className={`${inputCls.replace("w-full", "w-auto")}`} value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} title="From" />
+        <input type="date" className={`${inputCls.replace("w-full", "w-auto")}`} value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} title="To" />
+        <select className={`${inputCls.replace("w-full", "w-auto")}`} value={copies} onChange={(e) => setCopies(e.target.value)} title="Copies to print">
           <option value="one">1 copy</option><option value="two">2 copies</option>
         </select>
-        <button className={`${btnPrimary} ml-auto`} onClick={startNew}><Plus className="h-4 w-4" />New voucher</button>
+        <span className="inline-flex items-center gap-1 rounded-lg border border-slate-300 p-0.5 dark:border-[#2A3040]" title="Print every voucher of a month in one go (save as one PDF)">
+          <select className="rounded-md bg-transparent px-2 py-1.5 text-[13px] outline-none dark:text-slate-100" value={printMonth} onChange={(e) => setPrintMonth(e.target.value)}>
+            {monthChoices.map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}
+          </select>
+          <button className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1.5 text-[13px] font-semibold hover:bg-slate-200 disabled:opacity-50 dark:bg-[#1A2030] dark:hover:bg-[#262A38]" disabled={printingMonth} onClick={printWholeMonth}>
+            {printingMonth ? <Loader2 className="h-4 w-4 animate-spin" /> : <Files className="h-4 w-4" />}Print month
+          </button>
+        </span>
+        <button className={`${btnGhost} ml-auto`} onClick={() => setSheetOpen(true)} title="Sync vouchers from a Google Sheet">
+          <FileSpreadsheet className="h-4 w-4 text-emerald-600" />Google Sheet
+          {live ? <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />Live</span>
+            : sheet?.config ? <span className="text-[11px] text-slate-400">off</span> : null}
+        </button>
+        <button className={btnPrimary} onClick={startNew}><Plus className="h-4 w-4" />New voucher</button>
       </div>
+      {(needs > 0 || reviewOnly) && (
+        <button onClick={() => setReviewOnly((x) => !x)} className="mb-3 flex w-full items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-[13px] text-amber-900 dark:border-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          {reviewOnly ? "Showing only vouchers that need a decision. Click to show all vouchers."
+            : `${needs} voucher${needs === 1 ? "" : "s"} from the Google Sheet need${needs === 1 ? "s" : ""} a decision${sheet.review.missing ? ` · ${sheet.review.missing} not in the sheet any more` : ""}${sheet.review.changed ? ` · ${sheet.review.changed} changed in the sheet after your edit` : ""}. Click to review.`}
+        </button>
+      )}
+      {sheetOpen && <SheetSyncPanel onClose={() => { setSheetOpen(false); loadSheet(); load(); }} onSynced={() => { load(); loadSheet(); }} />}
       {data?.summary && (
-        <p className="mb-2 text-[12px] text-slate-500">{data.summary.count} voucher{data.summary.count === 1 ? "" : "s"} · paid out {inr(data.summary.payable)} (cancelled not counted)</p>
+        <p className="mb-2 text-[12px] text-slate-500">{data.summary.count} voucher{data.summary.count === 1 ? "" : "s"} · paid out {inr(data.summary.payable)} (cancelled not counted){data.summary.shown && data.summary.shown < data.summary.count ? ` · showing the latest ${data.summary.shown} — use the dates or search to narrow down` : ""}</p>
       )}
       {!list ? <div className="py-10 text-center text-slate-400"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></div>
         : list.length === 0 ? <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-[13px] text-slate-500 dark:border-[#2A3040]">No vouchers yet. Click "New voucher" to make one.</div>
-        : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#1F2533]">
+        : (<>
+          {/* phones: one card per voucher, actions always in view */}
+          <div className="space-y-2 sm:hidden">
+            {list.map((v) => (
+              <div key={v._id} className={`rounded-xl border border-slate-200 bg-white p-3 text-[13px] dark:border-[#1F2533] dark:bg-[#0F141E] ${v.status === "cancelled" ? "opacity-60" : ""}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold">{v.voucherNo}{v.status === "cancelled" && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">CANCELLED</span>}</p>
+                    <p className="text-[12px] text-slate-500">{fmtDay(v.voucherDate)} · {v.debitAccountHead}</p>
+                  </div>
+                  <p className="whitespace-nowrap font-bold">{inr(v.payableTotal)}</p>
+                </div>
+                <p className="mt-1 line-clamp-2 text-[12px] text-slate-600 dark:text-slate-300">{(v.lines || []).map((l) => l.details).join(", ")}</p>
+                <SheetFlag v={v} decide={decide} />
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-[11.5px] capitalize text-slate-500">{v.paymentMode}{v.paymentRef ? ` · ${v.paymentRef}` : ""}{v.tdsAmount > 0 ? ` · TDS ${inr(v.tdsAmount)}` : ""}</span>
+                  <span className="flex gap-0.5">
+                    <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Print" onClick={() => printVoucher(v, company, { copies: copyList })}><Printer className="h-4 w-4" /></button>
+                    {v.status !== "cancelled" && <>
+                      <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-[#1A2030]" title="Edit" onClick={() => startEdit(v)}><Pencil className="h-4 w-4" /></button>
+                      <button className="rounded-lg p-2 hover:bg-red-50 dark:hover:bg-[#2D0A0A]" title="Cancel voucher" onClick={() => cancel(v)}><Ban className="h-4 w-4 text-red-600" /></button>
+                    </>}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block dark:border-[#1F2533]">
             <table className="w-full text-[13px]">
               <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-[#141925]">
                 <tr><th className="px-3 py-2">Voucher</th><th className="px-3 py-2">Date</th><th className="px-3 py-2">Debit account head</th><th className="px-3 py-2">Details</th><th className="px-3 py-2">Paid by</th><th className="px-3 py-2 text-right">Payable</th><th className="px-3 py-2"></th></tr>
@@ -216,10 +323,11 @@ export default function VouchersPage() {
               <tbody>
                 {list.map((v) => (
                   <tr key={v._id} className={`border-t border-slate-100 dark:border-[#1F2533] ${v.status === "cancelled" ? "opacity-50" : ""}`}>
-                    <td className="whitespace-nowrap px-3 py-2 font-semibold">{v.voucherNo}{v.status === "cancelled" && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">CANCELLED</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-semibold">{v.voucherNo}{v.status === "cancelled" && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">CANCELLED</span>}
+                      {v.source === "sheet" && <div className="flex items-center gap-1 text-[11px] font-normal text-emerald-700 dark:text-emerald-400"><FileSpreadsheet className="h-3 w-3" />Sheet row {v.sheetRow}{v.sheetEditedInCrm ? " · edited here" : ""}</div>}</td>
                     <td className="whitespace-nowrap px-3 py-2">{fmtDay(v.voucherDate)}</td>
                     <td className="px-3 py-2">{v.debitAccountHead}{v.paidTo && <div className="text-[11px] text-slate-500">to {v.paidTo}</div>}</td>
-                    <td className="max-w-[240px] truncate px-3 py-2 text-slate-600 dark:text-slate-300">{(v.lines || []).map((l) => l.details).join(", ")}</td>
+                    <td className="max-w-[260px] px-3 py-2 text-slate-600 dark:text-slate-300"><div className="truncate">{(v.lines || []).map((l) => l.details).join(", ")}</div><SheetFlag v={v} decide={decide} /></td>
                     <td className="whitespace-nowrap px-3 py-2 capitalize">{v.paymentMode}{v.paymentRef && <div className="text-[11px] text-slate-500">{v.paymentRef}</div>}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-right font-semibold">{inr(v.payableTotal)}{v.tdsAmount > 0 && <div className="text-[11px] font-normal text-slate-500">TDS {inr(v.tdsAmount)}</div>}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-right">
@@ -234,7 +342,42 @@ export default function VouchersPage() {
               </tbody>
             </table>
           </div>
-        )}
+        </>)}
     </div>
   );
+}
+
+// A voucher from the Google Sheet that needs a decision.
+function SheetFlag({ v, decide }) {
+  if (v.source !== "sheet" || v.status === "cancelled") return null;
+  const b = "rounded-md border px-2 py-0.5 text-[11.5px] font-semibold hover:bg-white/60 dark:hover:bg-white/10";
+  if (v.sheetMissing) return (
+    <div className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11.5px] text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
+      <span className="font-semibold">Not in sheet:</span> {v.sheetMissingReason}
+      <span className="mt-1 flex flex-wrap gap-1.5">
+        <button className={`${b} border-red-300 text-red-700 dark:text-red-300`} onClick={() => decide(v, "cancel", "Voucher cancelled")}>Cancel voucher</button>
+        <button className={`${b} border-amber-300`} onClick={() => decide(v, "keep", "Voucher kept")}>Keep</button>
+      </span>
+    </div>
+  );
+  if (v.sheetChangedAfterEdit && v.sheetPending?.data) {
+    const p = v.sheetPending.data;
+    const diffs = [
+      p.total !== v.total && `amount ${inr(v.total)} → ${inr(p.total)}`,
+      p.debitAccountHead !== v.debitAccountHead && `head → ${p.debitAccountHead}`,
+      (p.lines?.[0]?.details || "") !== (v.lines?.[0]?.details || "") && `details → ${p.lines?.[0]?.details}`,
+      toDay(p.voucherDate) !== toDay(v.voucherDate) && `date → ${fmtDay(p.voucherDate)}`,
+      p.paymentMode !== v.paymentMode && `paid by → ${p.paymentMode}`,
+    ].filter(Boolean);
+    return (
+      <div className="mt-1.5 rounded-lg bg-sky-50 px-2 py-1.5 text-[11.5px] text-sky-900 dark:bg-sky-900/20 dark:text-sky-200">
+        <span className="font-semibold">Sheet changed after your edit</span>{diffs.length ? `: ${diffs.join(", ")}` : ""}
+        <span className="mt-1 flex flex-wrap gap-1.5">
+          <button className={`${b} border-sky-300`} onClick={() => decide(v, "use_sheet", "Updated from the sheet")}>Use sheet version</button>
+          <button className={`${b} border-sky-300`} onClick={() => decide(v, "keep_mine", "Your version kept")}>Keep mine</button>
+        </span>
+      </div>
+    );
+  }
+  return null;
 }
