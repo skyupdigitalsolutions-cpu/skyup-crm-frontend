@@ -70,11 +70,8 @@ export const saveVoucherSheet    = (body) => unwrap(financeApi.put("/hr/vouchers
 export const previewVoucherSheet = (body) => unwrap(financeApi.post("/hr/vouchers/sheet/preview", body));
 export const syncVoucherSheet    = () => unwrap(financeApi.post("/hr/vouchers/sheet/sync"));
 export const reviewSheetVoucher  = (id, action) => unwrap(financeApi.post(`/hr/vouchers/${id}/sheet-review`, { action }));
-<<<<<<< HEAD
 
 // Reports from the Google Sheet + hand-made vouchers
 export const voucherReport  = (params) => unwrap(financeApi.get("/hr/vouchers/reports", { params }));
 export const reportHeads    = () => unwrap(financeApi.get("/hr/vouchers/reports/heads"));
 export const setReportHead  = (body) => unwrap(financeApi.put("/hr/vouchers/reports/heads", body));
-=======
->>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8

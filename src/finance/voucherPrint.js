@@ -87,7 +87,6 @@ function oneVoucher(v, coIn) {
 }
 
 // copies: how many identical copies to print (the book's carbon copy has no label)
-<<<<<<< HEAD
 // v can also be a list of vouchers: they print one after another, each on its
 // own page, in one window (save as one PDF), with the same copies setting.
 export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, paper = "A5", title = "" } = {}) {
@@ -95,11 +94,6 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
   const pages = list.map((one) => copies.map(() => oneVoucher(one, co)).join("")).join("");
   const docTitle = title || String(({ ...VOUCHER_LABELS, ...(list[0]?.labels || {}) }).doc);
   return `<!doctype html><html><head><meta charset="utf-8"><title>${docTitle.replace(/[<>&]/g, "")}</title>
-=======
-export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, paper = "A5" } = {}) {
-  const pages = copies.map(() => oneVoucher(v, co)).join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${String(({ ...VOUCHER_LABELS, ...(v.labels || {}) }).doc).replace(/[<>&]/g, "")}</title>
->>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 <style>
   @page { size: ${paper}; margin: 7mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
