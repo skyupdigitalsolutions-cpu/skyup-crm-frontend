@@ -64,14 +64,20 @@ export const invoiceRecurring   = (id, body) => unwrap(financeApi.post(`/hr/recu
 export const financeClients     = (q) => unwrap(financeApi.get("/clients", { params: { q } }));
 export const financeAssignees   = () => unwrap(financeApi.get("/assignees"));
 
-// Payment vouchers ↔ Google Sheet (live sync)
+// Payment vouchers ← Excel file (uploaded here, or sent live by the PC sync program)
 export const getVoucherSheet     = () => unwrap(financeApi.get("/hr/vouchers/sheet"));
+export const uploadVoucherExcel  = (file) => unwrap(financeApi.post("/hr/vouchers/sheet/upload", file, {
+  headers: { "Content-Type": "application/octet-stream", "x-file-name": encodeURIComponent(file.name), "x-file-modified": new Date(file.lastModified || Date.now()).toISOString() },
+  timeout: 180000,
+}));
+export const getExcelPcProgram   = () => unwrap(financeApi.get("/hr/vouchers/sheet/pc-program"));
+export const resetExcelKey       = () => unwrap(financeApi.post("/hr/vouchers/sheet/reset-key"));
 export const saveVoucherSheet    = (body) => unwrap(financeApi.put("/hr/vouchers/sheet", body));
 export const previewVoucherSheet = (body) => unwrap(financeApi.post("/hr/vouchers/sheet/preview", body));
 export const syncVoucherSheet    = () => unwrap(financeApi.post("/hr/vouchers/sheet/sync"));
 export const reviewSheetVoucher  = (id, action) => unwrap(financeApi.post(`/hr/vouchers/${id}/sheet-review`, { action }));
 
-// Reports from the Google Sheet + hand-made vouchers
+// Reports from the Excel file + hand-made vouchers
 export const voucherReport  = (params) => unwrap(financeApi.get("/hr/vouchers/reports", { params }));
 export const reportHeads    = () => unwrap(financeApi.get("/hr/vouchers/reports/heads"));
 export const setReportHead  = (body) => unwrap(financeApi.put("/hr/vouchers/reports/heads", body));

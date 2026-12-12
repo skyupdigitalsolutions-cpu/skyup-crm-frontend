@@ -1,5 +1,5 @@
 // src/finance/VoucherReports.jsx — Finance dashboard → Payment vouchers → Reports.
-// From the Google Sheet (every credit / debit row) plus vouchers made by hand:
+// From the Excel file (every credit / debit row) plus vouchers made by hand:
 //   Full report · Expenses · Revenue · Investment (one month, a financial year
 //   or any dates) · Monthly comparison (Apr→Mar) · Yearly comparison.
 // Charts (Chart.js, loaded only here), tables, and Print / Save as PDF.
@@ -196,7 +196,7 @@ function printReport({ title, subtitle, company, sections, charts }) {
     <header><div><div class="co">${esc(company?.companyName || company?.name || "")}</div><div class="muted">${esc(company?.address || "")}</div></div>
     <div><h1>${esc(title)}</h1><div class="sub">${esc(subtitle)}</div></div></header>
     ${body}
-    <footer>Generated ${esc(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))} · from the Google Sheet and vouchers in the finance dashboard</footer>
+    <footer>Generated ${esc(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))} · from the Excel file and vouchers in the finance dashboard</footer>
     <script>window.onload = function () { setTimeout(function () { window.print(); }, 400); };</script>
   </body></html>`);
   w.document.close();
@@ -269,12 +269,12 @@ export default function VoucherReports() {
     options: { plugins: { legend: { display: false }, tooltip: money }, scales: { y: axisMoney } } });
 
   const statsFull = [
-    { icon: Landmark, label: "Opening balance", value: p?.openingBalance != null ? inr(p.openingBalance) : "—", color: "#334155", sub: "bank, from the sheet" },
+    { icon: Landmark, label: "Opening balance", value: p?.openingBalance != null ? inr(p.openingBalance) : "—", color: "#334155", sub: "bank, from Excel" },
     { icon: TrendingUp, label: "Revenue", value: inr(t.revenue), color: COLORS.revenue },
     { icon: PiggyBank, label: "Investment", value: inr(t.investment), color: COLORS.investment },
     { icon: TrendingDown, label: "Expenses", value: inr(t.expense), color: COLORS.expense },
     { icon: Scale, label: "Net (revenue − expenses)", value: inr(t.net), color: t.net >= 0 ? COLORS.revenue : COLORS.expense, sub: t.net >= 0 ? "profit" : "loss" },
-    { icon: Wallet, label: "Closing balance", value: p?.closingBalance != null ? inr(p.closingBalance) : "—", color: "#334155", sub: "bank, from the sheet" },
+    { icon: Wallet, label: "Closing balance", value: p?.closingBalance != null ? inr(p.closingBalance) : "—", color: "#334155", sub: "bank, from Excel" },
   ];
 
   const doPrint = () => {
@@ -343,7 +343,7 @@ export default function VoucherReports() {
 
       {data && !data.connected && (
         <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
-          No Google Sheet connected yet, so only vouchers made here are in the report. Connect the sheet (Google Sheet button on the vouchers list) to include revenue, investment and every expense.
+          No Excel file connected yet, so only vouchers made here are in the report. Connect it (Excel file button on the vouchers list) to include revenue, investment and every expense.
         </p>
       )}
 
@@ -431,7 +431,7 @@ export default function VoucherReports() {
             </table>
           </div>
         </>)}
-        {data.lastSyncAt && <p className="mt-3 text-[11.5px] text-slate-400">Sheet last synced {new Date(data.lastSyncAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.</p>}
+        {data.lastSyncAt && <p className="mt-3 text-[11.5px] text-slate-400">Excel last synced {new Date(data.lastSyncAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.</p>}
       </>)}
 
       {headsOpen && <HeadsEditor onClose={() => setHeadsOpen(false)} onChanged={load} />}

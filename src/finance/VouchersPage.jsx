@@ -62,7 +62,7 @@ export default function VouchersPage() {
   const monthChoices = (() => { const out = []; let [y, m] = thisMonth.split("-").map(Number);
     for (let i = 0; i < 24; i++) { out.push(`${y}-${String(m).padStart(2, "0")}`); m--; if (!m) { m = 12; y--; } } return out; })();
   const monthLabel = (k) => new Date(`${k}-15T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
-  // Google Sheet live sync: settings window, status + "needs a decision" counts, review filter
+  // Excel file live sync: settings window, status + "needs a decision" counts, review filter
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheet, setSheet] = useState(null);
   const [reviewOnly, setReviewOnly] = useState(false);
@@ -268,8 +268,8 @@ export default function VouchersPage() {
             {printingMonth ? <Loader2 className="h-4 w-4 animate-spin" /> : <Files className="h-4 w-4" />}Print month
           </button>
         </span>
-        <button className={`${btnGhost} ml-auto`} onClick={() => setSheetOpen(true)} title="Sync vouchers from a Google Sheet">
-          <FileSpreadsheet className="h-4 w-4 text-emerald-600" />Google Sheet
+        <button className={`${btnGhost} ml-auto`} onClick={() => setSheetOpen(true)} title="Make vouchers from your Excel file">
+          <FileSpreadsheet className="h-4 w-4 text-emerald-600" />Excel file
           {live ? <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />Live</span>
             : sheet?.config ? <span className="text-[11px] text-slate-400">off</span> : null}
         </button>
@@ -279,7 +279,7 @@ export default function VouchersPage() {
         <button onClick={() => setReviewOnly((x) => !x)} className="mb-3 flex w-full items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-[13px] text-amber-900 dark:border-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           {reviewOnly ? "Showing only vouchers that need a decision. Click to show all vouchers."
-            : `${needs} voucher${needs === 1 ? "" : "s"} from the Google Sheet need${needs === 1 ? "s" : ""} a decision${sheet.review.missing ? ` · ${sheet.review.missing} not in the sheet any more` : ""}${sheet.review.changed ? ` · ${sheet.review.changed} changed in the sheet after your edit` : ""}. Click to review.`}
+            : `${needs} voucher${needs === 1 ? "" : "s"} from the Excel file need${needs === 1 ? "s" : ""} a decision${sheet.review.missing ? ` · ${sheet.review.missing} not in the Excel file any more` : ""}${sheet.review.changed ? ` · ${sheet.review.changed} changed in Excel after your edit` : ""}. Click to review.`}
         </button>
       )}
       {sheetOpen && <SheetSyncPanel onClose={() => { setSheetOpen(false); loadSheet(); load(); }} onSynced={() => { load(); loadSheet(); }} />}
@@ -324,7 +324,7 @@ export default function VouchersPage() {
                 {list.map((v) => (
                   <tr key={v._id} className={`border-t border-slate-100 dark:border-[#1F2533] ${v.status === "cancelled" ? "opacity-50" : ""}`}>
                     <td className="whitespace-nowrap px-3 py-2 font-semibold">{v.voucherNo}{v.status === "cancelled" && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">CANCELLED</span>}
-                      {v.source === "sheet" && <div className="flex items-center gap-1 text-[11px] font-normal text-emerald-700 dark:text-emerald-400"><FileSpreadsheet className="h-3 w-3" />Sheet row {v.sheetRow}{v.sheetEditedInCrm ? " · edited here" : ""}</div>}</td>
+                      {v.source === "sheet" && <div className="flex items-center gap-1 text-[11px] font-normal text-emerald-700 dark:text-emerald-400"><FileSpreadsheet className="h-3 w-3" />Excel row {v.sheetRow}{v.sheetEditedInCrm ? " · edited here" : ""}</div>}</td>
                     <td className="whitespace-nowrap px-3 py-2">{fmtDay(v.voucherDate)}</td>
                     <td className="px-3 py-2">{v.debitAccountHead}{v.paidTo && <div className="text-[11px] text-slate-500">to {v.paidTo}</div>}</td>
                     <td className="max-w-[260px] px-3 py-2 text-slate-600 dark:text-slate-300"><div className="truncate">{(v.lines || []).map((l) => l.details).join(", ")}</div><SheetFlag v={v} decide={decide} /></td>
@@ -347,13 +347,13 @@ export default function VouchersPage() {
   );
 }
 
-// A voucher from the Google Sheet that needs a decision.
+// A voucher from the Excel file that needs a decision.
 function SheetFlag({ v, decide }) {
   if (v.source !== "sheet" || v.status === "cancelled") return null;
   const b = "rounded-md border px-2 py-0.5 text-[11.5px] font-semibold hover:bg-white/60 dark:hover:bg-white/10";
   if (v.sheetMissing) return (
     <div className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11.5px] text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
-      <span className="font-semibold">Not in sheet:</span> {v.sheetMissingReason}
+      <span className="font-semibold">Not in Excel:</span> {v.sheetMissingReason}
       <span className="mt-1 flex flex-wrap gap-1.5">
         <button className={`${b} border-red-300 text-red-700 dark:text-red-300`} onClick={() => decide(v, "cancel", "Voucher cancelled")}>Cancel voucher</button>
         <button className={`${b} border-amber-300`} onClick={() => decide(v, "keep", "Voucher kept")}>Keep</button>
@@ -371,9 +371,9 @@ function SheetFlag({ v, decide }) {
     ].filter(Boolean);
     return (
       <div className="mt-1.5 rounded-lg bg-sky-50 px-2 py-1.5 text-[11.5px] text-sky-900 dark:bg-sky-900/20 dark:text-sky-200">
-        <span className="font-semibold">Sheet changed after your edit</span>{diffs.length ? `: ${diffs.join(", ")}` : ""}
+        <span className="font-semibold">Excel changed after your edit</span>{diffs.length ? `: ${diffs.join(", ")}` : ""}
         <span className="mt-1 flex flex-wrap gap-1.5">
-          <button className={`${b} border-sky-300`} onClick={() => decide(v, "use_sheet", "Updated from the sheet")}>Use sheet version</button>
+          <button className={`${b} border-sky-300`} onClick={() => decide(v, "use_sheet", "Updated from Excel")}>Use Excel version</button>
           <button className={`${b} border-sky-300`} onClick={() => decide(v, "keep_mine", "Your version kept")}>Keep mine</button>
         </span>
       </div>

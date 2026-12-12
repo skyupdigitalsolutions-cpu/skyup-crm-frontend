@@ -1,11 +1,12 @@
-// src/finance/SheetSyncPanel.jsx — Payment vouchers → Google Sheet (live sync).
-// Connect a sheet, say which column is which voucher field, set the
+// src/finance/SheetSyncPanel.jsx — Payment vouchers ← Excel file (live).
+// The Excel file comes from the PC sync program (sent every time it's saved)
+// or is uploaded here. Say which column is which voucher field, set the
 // conditions a row must meet, check what would happen, and turn live sync on.
 // One row = one voucher. Vouchers stay editable here; a dashboard edit wins.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { X, Loader2, Copy, Plus, Trash2, RefreshCw, CheckCircle2, AlertTriangle, Zap, FileSpreadsheet as SheetIcon } from "lucide-react";
-import { getVoucherSheet, saveVoucherSheet, previewVoucherSheet, syncVoucherSheet } from "./hrApi";
+import { X, Loader2, Plus, Trash2, RefreshCw, CheckCircle2, AlertTriangle, Upload, Download, Monitor, KeyRound, FileSpreadsheet as SheetIcon } from "lucide-react";
+import { getVoucherSheet, saveVoucherSheet, previewVoucherSheet, syncVoucherSheet, uploadVoucherExcel, getExcelPcProgram, resetExcelKey } from "./hrApi";
 
 const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] outline-none focus:border-emerald-500 dark:border-[#2A3040] dark:bg-[#141925] dark:text-slate-100";
 const btnPrimary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50";
@@ -14,7 +15,10 @@ const lbl = "mb-1 block text-[11px] font-semibold uppercase tracking-wide text-s
 const errMsg = (e, f) => e?.response?.data?.message || f;
 const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const fmtDay = (d) => (d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }) : "—");
-const ago = (d) => { if (!d) return "never"; const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+const ago = (d) => { if (!d) return "never"; const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+const when = (d) => (d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—");
+// The PC program checks in every 5 minutes while it runs
+const pcRunning = (pc) => !!pc?.lastSeen && Date.now() - new Date(pc.lastSeen) < 11 * 60000;
 
 const FIELDS = [
   ["key", "Row ID", "A column with a unique ID per row (entry no., voucher no.). Recommended: without it rows are matched by row number, so inserting or sorting rows mixes them up."],
@@ -36,10 +40,10 @@ const OPS = [
 ];
 const NO_VALUE = ["empty", "not_empty"];
 const blank = {
-  sheetUrl: "", tab: "", headerRow: 1,
+  tab: "", headerRow: 1,
   mapping: { key: "", date: "", head: "", details: [], amount: "", credit: "", tdsPercent: "", paymentMode: "", paymentRef: "", paidTo: "", bank: "", balance: "" },
   defaults: { head: "", paymentMode: "cash", tdsPercent: 0 },
-  dateOrder: "DMY", conditions: [], matchAll: true, enabled: false, intervalMin: 2,
+  dateOrder: "DMY", conditions: [], matchAll: true, enabled: false,
 };
 
 function Section({ n, title, children, right }) {
@@ -56,40 +60,72 @@ function Section({ n, title, children, right }) {
 }
 
 export default function SheetSyncPanel({ onClose, onSynced }) {
-  const [info, setInfo] = useState(null);        // { serviceEmail, hook, review, config }
+  const [info, setInfo] = useState(null);        // { config, file, pc, review }
   const [f, setF] = useState(blank);
   const [sheet, setSheet] = useState(null);      // preview: { title, tabs, tab, headers, rows, totalRows, dryRun }
   const [busy, setBusy] = useState("");
-  const [showHook, setShowHook] = useState(false);
+  const fileRef = useRef(null);
   const headers = sheet?.headers || [];
 
   useEffect(() => {
     getVoucherSheet().then((d) => {
       setInfo(d);
-      if (d.config) {
-        const c = d.config;
-        setF({ ...blank, ...c, mapping: { ...blank.mapping, ...(c.mapping || {}) }, defaults: { ...blank.defaults, ...(c.defaults || {}) }, conditions: c.conditions || [] });
-        if (c.spreadsheetId) open({ ...c });
-      }
-    }).catch((e) => toast.error(errMsg(e, "Could not load the Google Sheet settings.")));
+      const c = d.config || {};
+      const start = { ...blank, ...c, mapping: { ...blank.mapping, ...(c.mapping || {}) }, defaults: { ...blank.defaults, ...(c.defaults || {}) }, conditions: c.conditions || [] };
+      setF(start);
+      if (d.file) open(start, true);
+    }).catch((e) => toast.error(errMsg(e, "Could not load the Excel settings.")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // While open, see when a new copy arrives from the PC
+  useEffect(() => {
+    const t = setInterval(() => { getVoucherSheet().then((d) => setInfo((p) => ({ ...p, file: d.file, pc: d.pc, review: d.review, config: p?.config ? { ...p.config, lastSyncAt: d.config?.lastSyncAt, lastResult: d.config?.lastResult, lastError: d.config?.lastError } : d.config }))).catch(() => {}); }, 30000);
+    return () => clearInterval(t);
   }, []);
 
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const setMap = (k, v) => setF((p) => ({ ...p, mapping: { ...p.mapping, [k]: v } }));
   const setDef = (k, v) => setF((p) => ({ ...p, defaults: { ...p.defaults, [k]: v } }));
   const setCond = (i, patch) => setF((p) => ({ ...p, conditions: p.conditions.map((c, j) => (j === i ? { ...c, ...patch } : c)) }));
-  const body = (extra = {}) => ({ sheetUrl: f.sheetUrl, tab: f.tab, headerRow: f.headerRow, mapping: f.mapping, defaults: f.defaults, dateOrder: f.dateOrder, conditions: f.conditions, matchAll: f.matchAll, ...extra });
+  const body = (extra = {}) => ({ tab: f.tab, headerRow: f.headerRow, mapping: f.mapping, defaults: f.defaults, dateOrder: f.dateOrder, conditions: f.conditions, matchAll: f.matchAll, ...extra });
 
-  async function open(cfg = f) {
-    if (!String(cfg.sheetUrl || "").trim()) { toast.error("Paste the Google Sheet link first."); return; }
+  async function open(cfg = f, quiet = false) {
     setBusy("open");
     try {
-      const d = await previewVoucherSheet({ sheetUrl: cfg.sheetUrl, tab: cfg.tab, headerRow: cfg.headerRow, mapping: cfg.mapping, defaults: cfg.defaults, dateOrder: cfg.dateOrder, conditions: cfg.conditions, matchAll: cfg.matchAll });
+      const d = await previewVoucherSheet({ tab: cfg.tab, headerRow: cfg.headerRow, mapping: cfg.mapping, defaults: cfg.defaults, dateOrder: cfg.dateOrder, conditions: cfg.conditions, matchAll: cfg.matchAll });
       setSheet(d);
       setF((p) => ({ ...p, tab: d.tab }));
-    } catch (e) { setSheet(null); toast.error(errMsg(e, "Could not open the sheet.")); }
+    } catch (e) { setSheet(null); if (!quiet) toast.error(errMsg(e, "Could not read the Excel file.")); }
     finally { setBusy(""); }
+  }
+  async function upload(file) {
+    if (!file) return;
+    if (!/\.(xlsx|xlsm)$/i.test(file.name)) { toast.error(/\.xls$/i.test(file.name) ? "This is an old .xls file. In Excel use File → Save As → Excel Workbook (.xlsx)." : "Choose an Excel .xlsx file."); return; }
+    setBusy("upload");
+    try {
+      const d = await uploadVoucherExcel(file);
+      setInfo((p) => ({ ...p, file: d.file, ...(d.review ? { review: d.review } : {}) }));
+      if (d.live && d.result) { toast.success(`Uploaded and synced: ${d.result.created} new, ${d.result.updated} updated`); onSynced?.(); }
+      else if (d.error) toast.error(`Uploaded, but the sync failed: ${d.error}`);
+      else toast.success("Excel file uploaded.");
+      await open(f);
+    } catch (e) { toast.error(errMsg(e, "Could not upload the Excel file.")); }
+    finally { setBusy(""); if (fileRef.current) fileRef.current.value = ""; }
+  }
+  async function downloadProgram() {
+    setBusy("program");
+    try {
+      const d = await getExcelPcProgram();
+      const url = URL.createObjectURL(new Blob([d.content], { type: "application/octet-stream" }));
+      const a = document.createElement("a"); a.href = url; a.download = d.fileName; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) { toast.error(errMsg(e, "Could not download the program.")); }
+    finally { setBusy(""); }
+  }
+  async function resetKey() {
+    if (!window.confirm("Make a new key? The PC sync program already installed stops working until you download it again and replace the old one.")) return;
+    try { await resetExcelKey(); setInfo((p) => ({ ...p, pc: { ...p.pc, lastSeen: null } })); toast.success("New key made. Download the program again."); }
+    catch (e) { toast.error(errMsg(e, "Could not reset the key.")); }
   }
   async function check() {
     setBusy("check");
@@ -100,8 +136,8 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
   async function save(extra = {}) {
     setBusy("save");
     try {
-      const d = await saveVoucherSheet(body({ enabled: f.enabled, intervalMin: f.intervalMin, ...extra }));
-      setInfo((p) => ({ ...p, config: d.config, hook: d.hook }));
+      const d = await saveVoucherSheet(body({ enabled: f.enabled, ...extra }));
+      setInfo((p) => ({ ...p, config: d.config, pc: d.pc || p.pc }));
       toast.success(d.config.enabled ? "Saved. Live sync is on." : "Saved.");
       return true;
     } catch (e) {
@@ -128,29 +164,14 @@ export default function SheetSyncPanel({ onClose, onSynced }) {
 
   const dr = sheet?.dryRun;
   const cfg = info?.config;
-  const script = info?.hook ? `// Skyup CRM: send this sheet's changes to the finance dashboard instantly
-function notifyCrm() {
-  UrlFetchApp.fetch("${info.hook.url}", {
-    method: "post", muteHttpExceptions: true,
-    headers: { "x-sheet-secret": "${info.hook.secret}" }
-  });
-}
-// Run this once (▶ Run → setup), then allow access
-function setup() {
-  var ss = SpreadsheetApp.getActive();
-  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger("notifyCrm").forSpreadsheet(ss).onEdit().create();
-  ScriptApp.newTrigger("notifyCrm").forSpreadsheet(ss).onChange().create();
-}` : "";
-  const copy = (t, what) => navigator.clipboard?.writeText(t).then(() => toast.success(`${what} copied`)).catch(() => toast.error("Couldn't copy — select and copy it by hand."));
-  const headerOpts = useMemo(() => [<option key="" value="">— Not in sheet —</option>, ...headers.map((h) => <option key={h} value={h}>{h}</option>)], [headers]);
+  const headerOpts = useMemo(() => [<option key="" value="">— Not in the file —</option>, ...headers.map((h) => <option key={h} value={h}>{h}</option>)], [headers]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-3 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="w-full max-w-3xl rounded-2xl bg-white shadow-xl dark:bg-[#0F141E] dark:text-slate-100">
         <div className="sticky top-0 z-10 flex items-center gap-2 rounded-t-2xl border-b border-slate-200 bg-white px-5 py-4 dark:border-[#1F2533] dark:bg-[#0F141E]">
           <SheetIcon className="h-5 w-5 text-emerald-600" />
-          <h3 className="text-[15px] font-semibold">Google Sheet → payment vouchers</h3>
+          <h3 className="text-[15px] font-semibold">Excel file → payment vouchers</h3>
           {cfg?.enabled ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">Live · synced {ago(cfg.lastSyncAt)}</span>
             : cfg ? <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">Live sync off</span> : null}
           <button onClick={onClose} className="ml-auto rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-[#1A2030]" aria-label="Close"><X className="h-4 w-4" /></button>
@@ -160,29 +181,56 @@ function setup() {
           <div className="space-y-4 p-5">
             {cfg?.lastError && <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:bg-red-900/20 dark:text-red-300"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Last sync failed: {cfg.lastError}</p>}
 
-            <Section n={1} title="Connect the sheet">
-              {info.serviceEmail ? (
-                <div className="mb-3 rounded-lg bg-emerald-50 px-3 py-2.5 text-[12.5px] text-emerald-900 dark:bg-emerald-900/20 dark:text-emerald-200">
-                  In Google Sheets click <b>Share</b> and add this email as <b>Viewer</b>. The sheet stays private: only the finance dashboard reads it.
-                  <div className="mt-1.5 flex items-center gap-2">
-                    <code className="min-w-0 flex-1 truncate rounded bg-white px-2 py-1 text-[12px] dark:bg-[#141925]">{info.serviceEmail}</code>
-                    <button className={btnGhost} onClick={() => copy(info.serviceEmail, "Email")}><Copy className="h-3.5 w-3.5" />Copy</button>
+            <Section n={1} title="Your Excel file">
+              <input ref={fileRef} type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
+              {info.file ? (
+                <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg bg-emerald-50 px-3 py-2.5 text-[12.5px] text-emerald-900 dark:bg-emerald-900/20 dark:text-emerald-200">
+                  <SheetIcon className="h-5 w-5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-semibold">{info.file.fileName}</div>
+                    <div className="text-[11.5px] opacity-80">
+                      {info.file.via === "pc" ? `Sent by the PC sync program${info.pc?.name ? ` (${info.pc.name})` : ""}` : `Uploaded${info.file.byName ? ` by ${info.file.byName}` : ""}`} {ago(info.file.receivedAt)}
+                      {info.file.fileModifiedAt ? ` · saved in Excel ${when(info.file.fileModifiedAt)}` : ""}
+                    </div>
                   </div>
+                  <button className={btnGhost} disabled={busy === "upload"} onClick={() => fileRef.current?.click()}>{busy === "upload" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Upload a newer copy</button>
                 </div>
               ) : (
-                <p className="mb-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-[12.5px] text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  The server isn't set up for Google Sheets yet: a Google service-account key has to be added to the backend's .env as GOOGLE_SHEETS_CREDENTIALS (one-time, by whoever manages the server).
-                </p>
+                <div className="mb-3 rounded-lg border-2 border-dashed border-slate-300 px-4 py-6 text-center dark:border-[#2A3040]"
+                  onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files?.[0]); }}>
+                  <SheetIcon className="mx-auto mb-2 h-7 w-7 text-emerald-600" />
+                  <p className="text-[13px] font-medium">Drop your Excel file here, or</p>
+                  <button className={`${btnPrimary} mt-2`} disabled={busy === "upload"} onClick={() => fileRef.current?.click()}>{busy === "upload" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Choose Excel file</button>
+                  <p className="mt-2 text-[11.5px] text-slate-500">.xlsx · or set up the PC sync program below and it arrives by itself</p>
+                </div>
               )}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
-                <div><label className={lbl}>Google Sheet link</label>
-                  <input className={inputCls} value={f.sheetUrl} onChange={(e) => set("sheetUrl", e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" /></div>
-                <div className="flex items-end"><button className={btnPrimary} disabled={busy === "open" || !info.serviceEmail} onClick={() => open()}>{busy === "open" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}{sheet ? "Reload" : "Open sheet"}</button></div>
+
+              <div className="rounded-lg border border-slate-200 dark:border-[#1F2533]">
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+                  <Monitor className="h-4 w-4 text-slate-500" />
+                  <span className="text-[13px] font-medium">Live from your PC</span>
+                  {pcRunning(info.pc)
+                    ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">Running{info.pc.name ? ` on ${info.pc.name}` : ""} · seen {ago(info.pc.lastSeen)}</span>
+                    : info.pc?.lastSeen
+                      ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">Not running · last seen {ago(info.pc.lastSeen)}</span>
+                      : <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">Not set up</span>}
+                  <button className={`${btnGhost} ml-auto`} disabled={busy === "program"} onClick={downloadProgram}>{busy === "program" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}Download PC sync program</button>
+                </div>
+                <div className="border-t border-slate-200 px-3 py-3 text-[12.5px] text-slate-600 dark:border-[#1F2533] dark:text-slate-300">
+                  <ol className="list-decimal space-y-1 pl-5">
+                    <li>Download the program on the <b>computer that has the Excel file</b> and keep it somewhere safe (for example Documents). If the browser warns about the file, choose <b>Keep</b>.</li>
+                    <li>Double-click <b>Skyup Excel Sync</b>. If Windows shows “Windows protected your PC”, click <b>More info → Run anyway</b> (once).</li>
+                    <li>Choose your Excel file, and answer <b>Y</b> to start it automatically with the PC.</li>
+                    <li>Keep its window open (minimise it). Every time you <b>save</b> the Excel file it's sent here within a few seconds. No Google or Microsoft account needed.</li>
+                  </ol>
+                  {info.pc?.path && <p className="mt-2 text-[11.5px] text-slate-500">Watching: <code>{info.pc.path}</code></p>}
+                  <button className="mt-2 inline-flex items-center gap-1 text-[11.5px] text-slate-500 hover:text-red-600" onClick={resetKey}><KeyRound className="h-3.5 w-3.5" />Lost the computer or shared the program by mistake? Make a new key</button>
+                </div>
               </div>
+
               {sheet && (
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="sm:col-span-2"><label className={lbl}>Tab in “{sheet.title}”</label>
+                  <div className="sm:col-span-2"><label className={lbl}>Sheet in “{sheet.title}”</label>
                     <select className={inputCls} value={f.tab} onChange={(e) => { const tab = e.target.value; setF((p) => ({ ...p, tab })); open({ ...f, tab }); }}>
                       {sheet.tabs.map((t) => <option key={t} value={t}>{t}</option>)}
                     </select></div>
@@ -249,7 +297,7 @@ function setup() {
                 {!f.mapping.amount ? <p className="text-[12.5px] text-slate-500">Choose the Amount column, then click Check.</p>
                   : !dr ? <p className="text-[12.5px] text-slate-500">Click Check to see what a sync would do. Nothing is saved.</p> : (
                   <div className="text-[12.5px]">
-                    <p className="mb-2"><b>{dr.rows}</b> filled rows · <b>{dr.matched}</b> debit rows meet the conditions → vouchers: <b className="text-emerald-700 dark:text-emerald-400">{dr.created} new</b>, {dr.updated} updated, {dr.unchanged} unchanged{dr.held ? `, ${dr.held} edited here (kept)` : ""}{dr.missing ? `, ${dr.missing} not in sheet any more` : ""}</p>
+                    <p className="mb-2"><b>{dr.rows}</b> filled rows · <b>{dr.matched}</b> debit rows meet the conditions → vouchers: <b className="text-emerald-700 dark:text-emerald-400">{dr.created} new</b>, {dr.updated} updated, {dr.unchanged} unchanged{dr.held ? `, ${dr.held} edited here (kept)` : ""}{dr.missing ? `, ${dr.missing} not in the Excel file any more` : ""}</p>
                     {dr.ledger && <p className="mb-2 text-slate-600 dark:text-slate-300">Reports: <b>{dr.ledger.rows}</b> entries · credits <b className="text-emerald-700 dark:text-emerald-400">{inr(dr.ledger.credits)}</b> · debits <b className="text-red-600">{inr(dr.ledger.debits)}</b></p>}
                     {dr.errors.length > 0 && (
                       <div className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
@@ -272,32 +320,9 @@ function setup() {
               <Section n={5} title="Live sync">
                 <label className="flex cursor-pointer items-start gap-3">
                   <input type="checkbox" className="mt-0.5 h-4 w-4 accent-emerald-600" checked={!!f.enabled} onChange={(e) => set("enabled", e.target.checked)} />
-                  <span className="text-[13px]"><b>Keep vouchers in sync with the sheet</b>
-                    <span className="block text-[12px] text-slate-500">New rows become vouchers and changed rows update them. If a voucher was edited here, your edit is kept and the sheet change waits for you. Removed rows are flagged for you to cancel or keep.</span></span>
+                  <span className="text-[13px]"><b>Keep vouchers in sync with the Excel file</b>
+                    <span className="block text-[12px] text-slate-500">Each time the file arrives (saved on the PC, or uploaded here) new rows become vouchers and changed rows update them. If a voucher was edited here, your edit is kept and the Excel change waits for you. Removed rows are flagged for you to cancel or keep.</span></span>
                 </label>
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
-                  <span>Check the sheet every</span>
-                  <select className={`${inputCls.replace("w-full", "w-auto")} py-1`} value={f.intervalMin} onChange={(e) => set("intervalMin", Number(e.target.value))}>
-                    {[1, 2, 5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m} min</option>)}
-                  </select>
-                </div>
-                <div className="mt-3 rounded-lg border border-slate-200 dark:border-[#1F2533]">
-                  <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] font-medium" onClick={() => setShowHook((x) => !x)}>
-                    <Zap className="h-4 w-4 text-amber-500" />Instant: update within seconds of every edit (optional){!info.hook && <span className="text-[11px] text-slate-400">· save first</span>}
-                  </button>
-                  {showHook && info.hook && (
-                    <div className="border-t border-slate-200 px-3 py-3 text-[12.5px] dark:border-[#1F2533]">
-                      <ol className="mb-2 list-decimal space-y-0.5 pl-5">
-                        <li>In the sheet: <b>Extensions → Apps Script</b>.</li>
-                        <li>Replace everything there with the code below and save.</li>
-                        <li>Pick <b>setup</b> at the top, click <b>▶ Run</b> and allow access (once).</li>
-                      </ol>
-                      <pre className="max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 text-[11.5px] leading-relaxed text-slate-100">{script}</pre>
-                      <button className={`${btnGhost} mt-2`} onClick={() => copy(script, "Code")}><Copy className="h-3.5 w-3.5" />Copy code</button>
-                      <p className="mt-2 text-[11px] text-slate-400">The code holds a secret key: share it only with people who edit this sheet.</p>
-                    </div>
-                  )}
-                </div>
               </Section>
             </>)}
 
