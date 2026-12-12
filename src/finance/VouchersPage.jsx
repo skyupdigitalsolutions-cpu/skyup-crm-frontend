@@ -6,11 +6,18 @@
 // names and signatures by hand.
 import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
+<<<<<<< HEAD
 import { Plus, Trash2, Loader2, Printer, Eye, Pencil, Ban, Search, X, FileText, FileSpreadsheet, AlertTriangle, BarChart3, Files } from "lucide-react";
 import { listVouchers, createVoucher, updateVoucher, cancelVoucher, getCompanyDetails, getVoucherSheet, reviewSheetVoucher } from "./hrApi";
 import SheetSyncPanel from "./SheetSyncPanel";
 import { printVoucher, printVouchers } from "./voucherPrint";
 import VoucherReports from "./VoucherReports";
+=======
+import { Plus, Trash2, Loader2, Printer, Eye, Pencil, Ban, Search, X, FileText, FileSpreadsheet, AlertTriangle } from "lucide-react";
+import { listVouchers, createVoucher, updateVoucher, cancelVoucher, getCompanyDetails, getVoucherSheet, reviewSheetVoucher } from "./hrApi";
+import SheetSyncPanel from "./SheetSyncPanel";
+import { printVoucher } from "./voucherPrint";
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 import { amountInWords } from "../utils/amountInWords";
 
 const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] outline-none focus:border-emerald-500 dark:border-[#2A3040] dark:bg-[#141925] dark:text-slate-100";
@@ -54,6 +61,7 @@ export default function VouchersPage() {
   const [form, setForm] = useState(blankForm);
   const [busy, setBusy] = useState(false);
   const [copies, setCopies] = useState("one");    // "one" | "two" (Original + Duplicate)
+<<<<<<< HEAD
   const [tab, setTab] = useState("list");          // "list" | "reports"
   // Print a whole month of vouchers in one window → one PDF
   const thisMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()).slice(0, 7);
@@ -62,6 +70,8 @@ export default function VouchersPage() {
   const monthChoices = (() => { const out = []; let [y, m] = thisMonth.split("-").map(Number);
     for (let i = 0; i < 24; i++) { out.push(`${y}-${String(m).padStart(2, "0")}`); m--; if (!m) { m = 12; y--; } } return out; })();
   const monthLabel = (k) => new Date(`${k}-15T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
   // Google Sheet live sync: settings window, status + "needs a decision" counts, review filter
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheet, setSheet] = useState(null);
@@ -92,6 +102,7 @@ export default function VouchersPage() {
     catch (e) { toast.error(errMsg(e, "Could not update the voucher.")); }
   };
   const needs = (sheet?.review?.missing || 0) + (sheet?.review?.changed || 0);
+<<<<<<< HEAD
   const printWholeMonth = async () => {
     const [y, m] = printMonth.split("-").map(Number);
     const from = `${printMonth}-01`, to = `${printMonth}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
@@ -114,6 +125,8 @@ export default function VouchersPage() {
       ))}
     </div>
   );
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
   useEffect(() => { getCompanyDetails().then(setCompany).catch(() => {}); }, []);
 
   const t = useMemo(() => totalsOf(form), [form]);
@@ -260,6 +273,7 @@ export default function VouchersPage() {
         <select className={`${inputCls.replace("w-full", "w-auto")}`} value={copies} onChange={(e) => setCopies(e.target.value)} title="Copies to print">
           <option value="one">1 copy</option><option value="two">2 copies</option>
         </select>
+<<<<<<< HEAD
         <span className="inline-flex items-center gap-1 rounded-lg border border-slate-300 p-0.5 dark:border-[#2A3040]" title="Print every voucher of a month in one go (save as one PDF)">
           <select className="rounded-md bg-transparent px-2 py-1.5 text-[13px] outline-none dark:text-slate-100" value={printMonth} onChange={(e) => setPrintMonth(e.target.value)}>
             {monthChoices.map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}
@@ -268,6 +282,8 @@ export default function VouchersPage() {
             {printingMonth ? <Loader2 className="h-4 w-4 animate-spin" /> : <Files className="h-4 w-4" />}Print month
           </button>
         </span>
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
         <button className={`${btnGhost} ml-auto`} onClick={() => setSheetOpen(true)} title="Sync vouchers from a Google Sheet">
           <FileSpreadsheet className="h-4 w-4 text-emerald-600" />Google Sheet
           {live ? <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />Live</span>

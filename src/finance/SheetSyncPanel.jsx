@@ -20,14 +20,21 @@ const FIELDS = [
   ["key", "Row ID", "A column with a unique ID per row (entry no., voucher no.). Recommended: without it rows are matched by row number, so inserting or sorting rows mixes them up."],
   ["date", "Date", "Empty → today."],
   ["head", "Debit account head", "Or set a default below."],
+<<<<<<< HEAD
   ["amount", "Debit (amount paid) *", "Only rows with a debit become vouchers."],
   ["credit", "Credit (amount received)", "For the revenue / investment reports. Never a voucher."],
+=======
+  ["amount", "Amount *", ""],
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
   ["tdsPercent", "TDS %", ""],
   ["paymentMode", "Paid by", "Cash / cheque / UPI, NEFT, card… are recognised."],
   ["paymentRef", "Cheque no. / reference", ""],
   ["paidTo", "Paid to", "For your records (not printed)."],
+<<<<<<< HEAD
   ["bank", "Bank", "For the reports."],
   ["balance", "Closing balance", "Gives the opening / closing balance in the reports."],
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 ];
 const OPS = [
   ["eq", "is"], ["ne", "is not"], ["contains", "contains"], ["not_contains", "doesn't contain"],
@@ -37,7 +44,11 @@ const OPS = [
 const NO_VALUE = ["empty", "not_empty"];
 const blank = {
   sheetUrl: "", tab: "", headerRow: 1,
+<<<<<<< HEAD
   mapping: { key: "", date: "", head: "", details: [], amount: "", credit: "", tdsPercent: "", paymentMode: "", paymentRef: "", paidTo: "", bank: "", balance: "" },
+=======
+  mapping: { key: "", date: "", head: "", details: [], amount: "", tdsPercent: "", paymentMode: "", paymentRef: "", paidTo: "" },
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
   defaults: { head: "", paymentMode: "cash", tdsPercent: 0 },
   dateOrder: "DMY", conditions: [], matchAll: true, enabled: false, intervalMin: 2,
 };
@@ -225,12 +236,20 @@ function setup() {
                 </div>
               </Section>
 
+<<<<<<< HEAD
               <Section n={3} title="Conditions: which debit rows become vouchers" right={f.conditions.length > 1 && (
                 <select className={`${inputCls.replace("w-full", "w-auto")} py-1`} value={f.matchAll ? "all" : "any"} onChange={(e) => set("matchAll", e.target.value === "all")}>
                   <option value="all">Row meets ALL conditions</option><option value="any">Row meets ANY condition</option>
                 </select>)}>
                 {f.conditions.length === 0 && <p className="mb-2 text-[12.5px] text-slate-500">No conditions: every row with a debit becomes a voucher.</p>}
                 <p className="mb-2 text-[11.5px] text-slate-400">Conditions only decide the vouchers. The reports always use every row with a debit or credit.</p>
+=======
+              <Section n={3} title="Conditions: which rows become vouchers" right={f.conditions.length > 1 && (
+                <select className={`${inputCls.replace("w-full", "w-auto")} py-1`} value={f.matchAll ? "all" : "any"} onChange={(e) => set("matchAll", e.target.value === "all")}>
+                  <option value="all">Row meets ALL conditions</option><option value="any">Row meets ANY condition</option>
+                </select>)}>
+                {f.conditions.length === 0 && <p className="mb-2 text-[12.5px] text-slate-500">No conditions: every filled row becomes a voucher.</p>}
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
                 <div className="space-y-2">
                   {f.conditions.map((c, i) => (
                     <div key={i} className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2">
@@ -249,8 +268,12 @@ function setup() {
                 {!f.mapping.amount ? <p className="text-[12.5px] text-slate-500">Choose the Amount column, then click Check.</p>
                   : !dr ? <p className="text-[12.5px] text-slate-500">Click Check to see what a sync would do. Nothing is saved.</p> : (
                   <div className="text-[12.5px]">
+<<<<<<< HEAD
                     <p className="mb-2"><b>{dr.rows}</b> filled rows · <b>{dr.matched}</b> debit rows meet the conditions → vouchers: <b className="text-emerald-700 dark:text-emerald-400">{dr.created} new</b>, {dr.updated} updated, {dr.unchanged} unchanged{dr.held ? `, ${dr.held} edited here (kept)` : ""}{dr.missing ? `, ${dr.missing} not in sheet any more` : ""}</p>
                     {dr.ledger && <p className="mb-2 text-slate-600 dark:text-slate-300">Reports: <b>{dr.ledger.rows}</b> entries · credits <b className="text-emerald-700 dark:text-emerald-400">{inr(dr.ledger.credits)}</b> · debits <b className="text-red-600">{inr(dr.ledger.debits)}</b></p>}
+=======
+                    <p className="mb-2"><b>{dr.rows}</b> filled rows · <b>{dr.matched}</b> meet the conditions → <b className="text-emerald-700 dark:text-emerald-400">{dr.created} new</b>, {dr.updated} updated, {dr.unchanged} unchanged{dr.held ? `, ${dr.held} edited here (kept)` : ""}{dr.missing ? `, ${dr.missing} not in sheet any more` : ""}</p>
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
                     {dr.errors.length > 0 && (
                       <div className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
                         <b>{dr.errors.length} row{dr.errors.length === 1 ? "" : "s"} can't be read and will be skipped:</b>

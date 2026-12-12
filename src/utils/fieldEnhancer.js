@@ -1,8 +1,14 @@
 // src/utils/fieldEnhancer.js
+<<<<<<< HEAD
 // Replaces the browser's own pop-ups for dropdowns (<select>), date fields
 // (<input type="date">) and suggestion boxes (<input list="…"> + <datalist>)
 // everywhere in the CRM with app-styled ones — rounded, brand colour, dark
 // mode, search in long lists, a proper calendar, filtered suggestions.
+=======
+// Replaces the browser's own pop-ups for dropdowns (<select>) and date fields
+// (<input type="date">) everywhere in the CRM with app-styled ones — rounded,
+// brand colour, dark mode, search in long lists, a proper calendar.
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 //
 // The fields themselves stay normal <select>/<input> elements: we only draw the
 // pop-up. Picking a value sets the field's value and fires the same input /
@@ -186,6 +192,7 @@ function openSelect(sel) {
   if (search) search.focus({ preventScroll: true });
 }
 
+<<<<<<< HEAD
 // ── suggestion boxes (<input list> + <datalist>) ─────────────────────────────
 // You can still type anything; the suggestions filter as you type. The `list`
 // attribute is moved to data-fe-list so the browser's own popup stays hidden.
@@ -260,6 +267,8 @@ function takeOverList(el) {
   if (el.hasAttribute("list")) { el.setAttribute("data-fe-list", el.getAttribute("list")); el.removeAttribute("list"); }
 }
 
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 // ── date fields ──────────────────────────────────────────────────────────────
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const pad = (n) => String(n).padStart(2, "0");
@@ -376,11 +385,14 @@ function openDate(input) {
 function onMouseDown(e) {
   if (e.button !== 0) return;
   const el = e.target;
+<<<<<<< HEAD
   if (isCombo(el)) {
     takeOverList(el);
     if (!(open && open.el === el)) setTimeout(() => { if (document.activeElement === el) openCombo(el); }, 0);
     return;
   }
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
   if (el instanceof HTMLSelectElement && !el.multiple && !(el.size > 1) && usable(el)) {
     e.preventDefault();                                     // no native list
     if (open && open.el === el) { close(); return; }
@@ -401,7 +413,10 @@ function onClick(e) {
 function onKeyDown(e) {
   const el = e.target;
   if (open) return;   // the open panel handles keys
+<<<<<<< HEAD
   if (isCombo(el) && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); takeOverList(el); openCombo(el); return; }
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
   if (el instanceof HTMLSelectElement && !el.multiple && !(el.size > 1) && usable(el)) {
     if (e.key === "Enter" || e.key === " " || (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) || e.key === "F4") {
       e.preventDefault(); openSelect(el);
@@ -418,10 +433,13 @@ html.fe-on select:not([multiple]):not([size]):not([data-native]):not(.appearance
   background-repeat: no-repeat; background-position: right .6rem center; background-size: 16px; padding-right: 2rem;
 }
 html.fe-on input[type="date"]:not([data-native])::-webkit-calendar-picker-indicator { display: none; }
+<<<<<<< HEAD
 html.fe-on input[data-fe-list]:not([type="number"]) {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238B92A9' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right .6rem center; background-size: 16px; padding-right: 2rem;
 }
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 html.fe-on input[type="date"]:not([data-native]) {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238B92A9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='18' rx='2'/%3E%3Cpath d='M16 2v4M8 2v4M3 10h18'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right .6rem center; background-size: 16px; padding-right: 2rem;
@@ -441,7 +459,10 @@ html.fe-on input[type="date"]:not([data-native]) {
 .fe-opt.fe-active { background: #F0F4FF; }
 .fe-opt.fe-selected { color: ${ACCENT}; font-weight: 600; }
 .fe-check { color: ${ACCENT}; font-weight: 700; }
+<<<<<<< HEAD
 .fe-hint { color: #8B92A9; font-size: 12px; }
+=======
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 .fe-opt.fe-disabled { color: #A0A6B8; cursor: default; }
 .fe-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: #8B92A9; }
 .fe-empty { padding: 10px; color: #8B92A9; text-align: center; }
@@ -482,6 +503,7 @@ export function installFieldEnhancer() {
   document.addEventListener("mousedown", onMouseDown, true);
   document.addEventListener("click", onClick, true);
   document.addEventListener("keydown", onKeyDown, true);
+<<<<<<< HEAD
   // suggestion boxes: hide the browser list as soon as the box gets focus
   // (also by Tab), and refilter while typing
   document.addEventListener("focusin", (e) => { if (isCombo(e.target)) takeOverList(e.target); }, true);
@@ -500,4 +522,8 @@ export function installFieldEnhancer() {
     if (!queued) { queued = true; requestAnimationFrame(sweep); }
   }).observe(document.body, { childList: true, subtree: true });
   sweep();
+=======
+  // a page change while open (route switch, modal closed) → drop the panel
+  new MutationObserver(() => { if (open && !open.el.isConnected) close(); }).observe(document.body, { childList: true, subtree: true });
+>>>>>>> 7a3d1e880cbd624e5a4e6cf4b5d2007cf79597b8
 }
