@@ -47,12 +47,20 @@ function modeWord(v) {
   if (v.paymentMode === "cheque") return /ch(e|q)/i.test(t) ? t : "Cheque";
   return t && !/^(cash|ch(e|q))/i.test(t) ? t : "Online";
 }
+/** The automatic narration, e.g. "Being paid Conveyance Expenses by UPI". */
+export function autoNarration(v) {
+  const head = String(v.debitAccountHead || "").trim();
+  return head ? `Being paid ${head} by ${modeWord(v)}` : "";
+}
 function withNarration(v) {
   const lines = (v.lines || []).map((l) => ({ ...l }));
-  if (v.labels || !lines.length || !v.debitAccountHead) return lines;      // receipts: no narration
-  if (lines.some((l) => /\(\s*being\b/i.test(l.details || ""))) return lines;   // already typed
+  if (v.labels || !lines.length) return lines;                              // receipts: no narration
+  // Typed narration wins; empty → the automatic one
+  const text = String(v.narration || "").trim().replace(/^\(\s*/, "").replace(/\s*\)$/, "") || autoNarration(v);
+  if (!text) return lines;
+  if (!String(v.narration || "").trim() && lines.some((l) => /\(\s*being\b/i.test(l.details || ""))) return lines;   // already in the details
   const last = lines[lines.length - 1];
-  last.details = `${String(last.details || "").trim()} (Being paid ${String(v.debitAccountHead).trim()} by ${modeWord(v)})`.trim();
+  last.details = `${String(last.details || "").trim()} (${text})`.trim();
   return lines;
 }
 

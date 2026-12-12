@@ -9,7 +9,7 @@ import toast from "react-hot-toast";
 import { Plus, Trash2, Loader2, Printer, Eye, Pencil, Ban, Search, X, FileText, FileSpreadsheet, AlertTriangle, BarChart3, Files } from "lucide-react";
 import { listVouchers, createVoucher, updateVoucher, cancelVoucher, getCompanyDetails, getVoucherSheet, reviewSheetVoucher } from "./hrApi";
 import SheetSyncPanel from "./SheetSyncPanel";
-import { printVoucher, printVouchers } from "./voucherPrint";
+import { printVoucher, printVouchers, autoNarration } from "./voucherPrint";
 import VoucherReports from "./VoucherReports";
 import { amountInWords } from "../utils/amountInWords";
 
@@ -29,11 +29,12 @@ const DEFAULT_HEADS = ["Office Expenses", "Salary", "Professional Tax Returns Em
 const MODES = [["cash", "Cash"], ["cheque", "Cheque"], ["online", "Online payment"]];
 
 const emptyLine = (date) => ({ date: date || today(), details: "", amount: "" });
-const blankForm = () => ({ voucherDate: today(), debitAccountHead: "", paidTo: "", lines: [emptyLine(), emptyLine()], tdsPercent: 0, paymentMode: "cash", paymentRef: "" });
+const blankForm = () => ({ voucherDate: today(), debitAccountHead: "", paidTo: "", lines: [emptyLine(), emptyLine()], tdsPercent: 0, paymentMode: "cash", paymentRef: "", narration: "" });
 const formFrom = (v) => ({
   voucherDate: toDay(v.voucherDate), debitAccountHead: v.debitAccountHead || "", paidTo: v.paidTo || "",
   lines: (v.lines || []).map((l) => ({ date: toDay(l.date), details: l.details, amount: l.amount })),
   tdsPercent: v.tdsPercent || 0, paymentMode: v.paymentMode || "cash", paymentRef: v.paymentRef || "",
+  narration: v.narration || "",
 });
 
 // Same maths as the backend (financeVoucherController.voucherFrom).
@@ -138,7 +139,7 @@ export default function VouchersPage() {
 
   const preview = () => {
     const msg = check(); if (msg) { toast.error(msg); return; }
-    printVoucher({ ...form, ...t, voucherNo: editing && editing !== "new" ? editing.voucherNo : "" }, company, { copies: copyList, preview: true });
+    printVoucher({ ...form, ...t, voucherNo: editing && editing !== "new" ? editing.voucherNo : "", paymentModeText: editing && editing !== "new" ? editing.paymentModeText : "" }, company, { copies: copyList, preview: true });
   };
 
   const save = async (andPrint) => {
@@ -215,6 +216,19 @@ export default function VouchersPage() {
                 <div><label className={lbl}>{form.paymentMode === "cheque" ? "Cheque number *" : "Payment reference (UTR / UPI ref) *"}</label>
                   <input className={inputCls} value={form.paymentRef} maxLength={120} onChange={(e) => set("paymentRef", e.target.value)} placeholder={form.paymentMode === "cheque" ? "000123" : "UPI - 628399457014"} /></div>
               )}
+              <div className="sm:col-span-2"><label className={lbl}>Narration (prints on the row under the details)</label>
+                {(() => { const auto = autoNarration({ ...form, paymentModeText: editing && editing !== "new" ? editing.paymentModeText : "" }); return (<>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-400">(</span>
+                    <input className={inputCls} value={form.narration} maxLength={200} onChange={(e) => set("narration", e.target.value)}
+                      onFocus={() => { if (!form.narration && auto) set("narration", auto); }} placeholder={auto || "Being paid …"} />
+                    <span className="text-slate-400">)</span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] text-slate-500">{form.narration
+                    ? <>Your wording prints. <button type="button" className="font-semibold text-emerald-700 hover:underline" onClick={() => set("narration", "")}>Use automatic</button>{auto ? ` (“${auto}”)` : ""}</>
+                    : "Empty: the automatic line prints, and follows the account head and payment mode. Click to change the wording."}</p>
+                </>); })()}
+              </div>
             </div>
             <div className="self-start rounded-xl bg-slate-50 p-3 text-[13px] dark:bg-[#141925]">
               <div className="flex justify-between"><span className="text-slate-500">Total</span><span>{inr(t.total)}</span></div>
