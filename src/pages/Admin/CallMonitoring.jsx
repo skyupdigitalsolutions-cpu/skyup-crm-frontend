@@ -227,7 +227,10 @@ function LeadDrawerHost({ isSuperAdmin }) {
         setOpen({ lead: mod.mapLead(data.lead), mod, Drawer: drawer.default });
         setView(e.view || "details");
       } catch (err) {
-        toast.error(apiErrorMessage(err) || "Could not open the lead.");
+        const st = err?.response?.status, msg = err?.response?.data?.message;
+        toast.error(msg || (st === 404
+          ? "The server can't open leads from here yet. Deploy the latest backend (controllers/leadController.js and routes/leadRoute.js) and restart it."
+          : apiErrorMessage(err) || "Could not open the lead."));
       } finally { setBusy(false); }
     };
     window.addEventListener(OPEN_LEAD, onOpen);
