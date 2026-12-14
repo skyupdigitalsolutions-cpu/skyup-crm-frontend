@@ -1947,6 +1947,9 @@ function mapLead(l) {
 const PER_PAGE = 15;
 
 // ── Main component ────────────────────────────────────────────────────────────
+// Used by Call monitoring to open a lead in the same details drawer.
+export { mapLead, maskPhone, maskEmail, RecordingsDrawer };
+
 export default function AdminLeadsPage() {
   const navigate = useNavigate();   // Quote → /quotations with this lead linked
   const cz = useCustomization(); // re-render when the company customization loads / changes

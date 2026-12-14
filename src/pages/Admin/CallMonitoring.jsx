@@ -24,8 +24,9 @@ import {
   PhoneIncoming, PhoneOutgoing, PhoneMissed, PhoneOff, Phone, PhoneCall,
   RefreshCw, Download, Search, Eye, EyeOff, Users, Clock, UserCheck,
   BarChart3, History, Mic, AlertCircle, ChevronLeft, ChevronRight,
-  ArrowUpDown, ArrowUp, ArrowDown, X, PhoneForwarded, Smartphone, Contact, ChevronRight as Chevron,
+  ArrowUpDown, ArrowUp, ArrowDown, X, PhoneForwarded, Smartphone, Contact, ChevronRight as Chevron, Loader2,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import api, { clearCache } from "../../data/axiosConfig";
 import { getUser } from "../../data/sessionStore";
 import { maskPhone } from "../../utils/maskPhone";
@@ -186,6 +187,85 @@ function PhoneText({ phone, isSuperAdmin, className = "" }) {
 }
 
 // A number that opens the calls behind it. Zero / no handler → plain text.
+// ── Lead details from any call list ─────────────────────────────────────────
+// Click a lead's number / name → the same lead details drawer as the Leads page.
+const OPEN_LEAD = "cm-open-lead";
+const openLead = (lead, view) => {
+  if (!lead?._id) return;
+  const ev = new CustomEvent(OPEN_LEAD, { detail: String(lead._id) });
+  ev.view = view;
+  window.dispatchEvent(ev);
+};
+function LeadContact({ phone, lead, name, isSuperAdmin }) {
+  const inner = (
+    <>
+      <PhoneText phone={phone} isSuperAdmin={isSuperAdmin} className={`text-[13px] font-semibold ${lead ? "group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400" : ""}`} />
+      <p className="text-[11px] text-[#8B92A9] max-w-[200px] truncate">
+        {lead ? <span className="text-indigo-600 dark:text-indigo-400">Lead: {lead.name}</span> : name || "Not in CRM"}
+      </p>
+    </>
+  );
+  if (!lead?._id) return inner;
+  return (
+    <button type="button" title="Open lead details" onClick={(e) => { e.stopPropagation(); openLead(lead); }}
+      className="group block text-left">{inner}</button>
+  );
+}
+function LeadDrawerHost({ isSuperAdmin }) {
+  const [open, setOpen] = useState(null);        // { lead, mod, Drawer }
+  const [view, setView] = useState("details");   // details | recordings
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const onOpen = async (e) => {
+      setBusy(true);
+      try {
+        const [{ data }, mod, drawer] = await Promise.all([
+          api.get(`/lead/admin/one/${e.detail}`),
+          import("../../components/AdminLeadsPage"),
+          import("../../components/LeadJourneyDrawer"),
+        ]);
+        setOpen({ lead: mod.mapLead(data.lead), mod, Drawer: drawer.default });
+        setView(e.view || "details");
+      } catch (err) {
+        toast.error(apiErrorMessage(err) || "Could not open the lead.");
+      } finally { setBusy(false); }
+    };
+    window.addEventListener(OPEN_LEAD, onOpen);
+    return () => window.removeEventListener(OPEN_LEAD, onOpen);
+  }, []);
+  if (busy && !open) return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/20">
+      <div className="flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-[13px] shadow-lg dark:bg-[#1A1D27] dark:text-[#F0F2FA]"><Loader2 className="h-4 w-4 animate-spin" />Opening lead…</div>
+    </div>
+  );
+  if (!open) return null;
+  const { Drawer, mod } = open;
+  const RecDrawer = mod.RecordingsDrawer;
+  const close = () => setOpen(null);
+  const onLeadUpdated = (u) => setOpen((o) => (o ? { ...o, lead: { ...o.lead, ...(u ? mod.mapLead({ ...u, _id: u._id || u.id || o.lead._id }) : {}) } } : o));
+  const onToast = (msg, type) => (type === "error" ? toast.error(msg) : toast.success(msg));
+  // Switch between the lead's details and its recordings + transcription.
+  // Sits just left of the panel (bottom of the screen on phones).
+  const panelW = view === "details" ? "540px" : "448px";
+  const tabBtn = (k, label, Icon) => (
+    <button type="button" onClick={() => setView(k)}
+      className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[12.5px] font-semibold transition ${view === k ? "bg-indigo-600 text-white" : "text-[#4B5168] hover:bg-[#F0F2FA] dark:text-[#C8CDE0] dark:hover:bg-[#262A38]"}`}>
+      <Icon className="h-3.5 w-3.5" />{label}</button>
+  );
+  return (
+    <>
+      {view === "details"
+        ? <Drawer lead={open.lead} onClose={close} isSuperAdmin={isSuperAdmin} maskPhone={mod.maskPhone} maskEmail={mod.maskEmail} onLeadUpdated={onLeadUpdated} onToast={onToast} />
+        : <RecDrawer lead={open.lead} onClose={close} isSuperAdmin={isSuperAdmin} onLeadUpdated={onLeadUpdated} onToast={onToast} />}
+      <div className="fixed z-[70] bottom-4 left-1/2 -translate-x-1/2 sm:bottom-auto sm:left-auto sm:translate-x-0 sm:top-4 flex flex-col gap-1 rounded-xl border border-[#E4E7EF] bg-white p-1 shadow-xl dark:border-[#262A38] dark:bg-[#1A1D27] max-sm:flex-row"
+        style={{ right: typeof window !== "undefined" && window.innerWidth >= 640 ? `calc(min(${panelW}, 100vw) + 10px)` : undefined }}>
+        {tabBtn("details", "Lead details", Contact)}
+        {tabBtn("recordings", "Recordings & transcription", Mic)}
+      </div>
+    </>
+  );
+}
+
 function DrillNum({ value, onClick, title, className = "" }) {
   const n = typeof value === "number" ? value : null;
   if (!onClick || n === 0) return <span className={className}>{value}</span>;
@@ -686,8 +766,7 @@ function TopNumbers({ rows, isSuperAdmin, onDrill }) {
               {rows.map((r) => (
                 <tr key={r._id}>
                   <td className={td}>
-                    <PhoneText phone={r.phoneNumber} isSuperAdmin={isSuperAdmin} className="text-[13px] font-semibold" />
-                    <p className="text-[11px] text-[#8B92A9]">{r.lead ? `Lead: ${r.lead.name}` : r.name || "Not in CRM"}</p>
+                    <LeadContact phone={r.phoneNumber} lead={r.lead} name={r.name} isSuperAdmin={isSuperAdmin} />
                   </td>
                   <td className={`${td} text-right tabular-nums font-semibold`}>
                     <DrillNum value={r.calls} title="Show calls with this number" onClick={() => onDrill({ tab: "history", phone: r._id, phoneLabel: r.phoneNumber })} />
@@ -780,8 +859,7 @@ function NeverAttendedTab({ query, refreshKey, isSuperAdmin, onDrill }) {
                   {state.data.rows.map((r) => (
                     <tr key={r.phoneKey}>
                       <td className={td}>
-                        <PhoneText phone={r.phoneNumber} isSuperAdmin={isSuperAdmin} className="text-[13px] font-semibold" />
-                        <p className="text-[11px] text-[#8B92A9]">{r.lead ? `Lead: ${r.lead.name}` : r.name || "Not in CRM"}</p>
+                        <LeadContact phone={r.phoneNumber} lead={r.lead} name={r.name} isSuperAdmin={isSuperAdmin} />
                       </td>
                       <td className={`${td} text-right tabular-nums font-semibold text-red-600 dark:text-red-400`}>
                         <DrillNum value={r.missedCount} title="Show every call with this number" onClick={() => onDrill({ tab: "history", phone: r.phoneKey, phoneLabel: r.phoneNumber })} />
@@ -977,10 +1055,7 @@ function HistoryTab({ query, refreshKey, isSuperAdmin, recordingsOnly = false, i
                       </td>
                       <td className={`${td} max-w-[160px] truncate`} title={l.user?.email}>{l.user?.name || "—"}</td>
                       <td className={td}>
-                        <PhoneText phone={l.phoneNumber} isSuperAdmin={isSuperAdmin} className="text-[13px] font-semibold" />
-                        <p className="text-[11px] text-[#8B92A9] max-w-[200px] truncate">
-                          {l.matchedLead ? <span className="text-indigo-600 dark:text-indigo-400">Lead: {l.matchedLead.name}</span> : l.name || "Not in CRM"}
-                        </p>
+                        <LeadContact phone={l.phoneNumber} lead={l.matchedLead} name={l.name} isSuperAdmin={isSuperAdmin} />
                       </td>
                       <td className={td}><CallTypeBadge type={l.callType} /></td>
                       <td className={`${td} text-right font-mono tabular-nums`}>{l.duration ? fmtHMS(l.duration) : <span className="text-[#8B92A9]">—</span>}</td>
@@ -1004,6 +1079,11 @@ function HistoryTab({ query, refreshKey, isSuperAdmin, recordingsOnly = false, i
                                 {r.summary?.summary && <p className="text-[11px] text-[#8B92A9] mt-0.5 max-w-[240px] whitespace-normal line-clamp-2" title={r.summary.summary}>{r.summary.summary}</p>}
                               </div>
                             ))}
+                            {l.matchedLead?._id && (
+                              <button type="button" onClick={() => openLead(l.matchedLead, "recordings")}
+                                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
+                                <Mic className="h-3 w-3" />Transcript &amp; AI summary</button>
+                            )}
                           </div>
                         ) : <span className="text-[12px] text-[#8B92A9]">—</span>}
                       </td>
@@ -1137,10 +1217,7 @@ function ClientsTab({ query, refreshKey, isSuperAdmin, onDrill }) {
                   {rows.map((r) => (
                     <tr key={r.phoneKey} onClick={() => openClient(r)} className="cursor-pointer hover:bg-[#F8F9FC] dark:hover:bg-[#13161E]">
                       <td className={td}>
-                        <PhoneText phone={r.phoneNumber} isSuperAdmin={isSuperAdmin} className="text-[13px] font-semibold" />
-                        <p className="text-[11px] text-[#8B92A9] max-w-[200px] truncate">
-                          {r.lead ? <span className="text-indigo-600 dark:text-indigo-400">Lead: {r.lead.name}</span> : r.name || "Not in CRM"}
-                        </p>
+                        <LeadContact phone={r.phoneNumber} lead={r.lead} name={r.name} isSuperAdmin={isSuperAdmin} />
                       </td>
                       <td className={`${td} text-right tabular-nums font-semibold`}>{r.calls}</td>
                       <td className={`${td} text-right tabular-nums`}>{r.incoming}</td>
@@ -1354,6 +1431,7 @@ export default function CallMonitoring() {
       {tab === "never" && <NeverAttendedTab query={query} refreshKey={refreshKey} isSuperAdmin={isSuperAdmin} onDrill={onDrill} />}
       {tab === "history" && <HistoryTab key={`history-${drill.n}`} query={query} refreshKey={refreshKey} isSuperAdmin={isSuperAdmin} initial={drill} />}
       {tab === "recordings" && canRecordings && <HistoryTab key="recordings" query={query} refreshKey={refreshKey} isSuperAdmin={isSuperAdmin} recordingsOnly />}
+      <LeadDrawerHost isSuperAdmin={isSuperAdmin} />
     </div>
   );
 }
