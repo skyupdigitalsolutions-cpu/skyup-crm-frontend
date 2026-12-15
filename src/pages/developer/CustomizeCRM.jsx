@@ -641,7 +641,7 @@ function OutcomesTab({ draft, set, ro, automations, saveAutomation }) {
                       <input type="number" min={0} max={365} value={o.autoFollowUpDays} disabled={ro || o.followUp !== "auto"}
                         onChange={(e) => upd(i, "autoFollowUpDays", Number(e.target.value))} className={INPUT} />
                     </Field>
-                    <Field label="…plus hours" hint="e.g. 0 days + 3 hours = call back in 3 hours (same day)">
+                    <Field label="…plus hours" hint="Working hours only (Attendance shift, offs, holidays). 0 days + 2 hours = remind 2 working hours later">
                       <input type="number" min={0} max={23} value={o.autoFollowUpHours ?? 0} disabled={ro || o.followUp !== "auto"}
                         onChange={(e) => upd(i, "autoFollowUpHours", Number(e.target.value))} className={INPUT} />
                     </Field>

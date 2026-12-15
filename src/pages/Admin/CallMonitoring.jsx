@@ -24,7 +24,7 @@ import {
   PhoneIncoming, PhoneOutgoing, PhoneMissed, PhoneOff, Phone, PhoneCall,
   RefreshCw, Download, Search, Eye, EyeOff, Users, Clock, UserCheck,
   BarChart3, History, Mic, AlertCircle, ChevronLeft, ChevronRight,
-  ArrowUpDown, ArrowUp, ArrowDown, X, PhoneForwarded, Smartphone, Contact, ChevronRight as Chevron, Loader2,
+  ArrowUpDown, ArrowUp, ArrowDown, X, PhoneForwarded, Smartphone, Contact, ChevronRight as Chevron, Loader2, BellRing,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import api, { clearCache } from "../../data/axiosConfig";
@@ -266,6 +266,91 @@ function LeadDrawerHost({ isSuperAdmin }) {
         {tabBtn("recordings", "Recordings & transcription", Mic)}
       </div>
     </>
+  );
+}
+
+// ── Call-back reminders (admin) ──────────────────────────────────────────────
+// After a call that wasn't answered, the employee is reminded to call again
+// this long later, counted only inside working hours (Attendance settings).
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const hhmm = (h, m) => { const d = new Date(2000, 0, 1, h || 0, m || 0); return d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }); };
+function FollowUpTimingModal({ canEdit, onClose }) {
+  const [data, setData] = useState(null);
+  const [rows, setRows] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api.get("/admin/company/follow-up-timing")
+      .then((r) => { setData(r.data); setRows(r.data.outcomes || []); })
+      .catch((e) => setErr(e?.response?.status === 404
+        ? "The server doesn't have this setting yet. Deploy the latest backend (controllers/followUpTimingController.js, routes/adminRoute.js) and restart it."
+        : apiErrorMessage(e)));
+  }, []);
+  const upd = (i, k, v) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const save = async () => {
+    setBusy(true); setErr("");
+    try {
+      const r = await api.put("/admin/company/follow-up-timing", { outcomes: rows.map(({ key, enabled, days, hours }) => ({ key, enabled, days, hours })) });
+      setData(r.data); setRows(r.data.outcomes || []);
+      toast.success("Call-back reminders saved");
+      onClose();
+    } catch (e) { setErr(e?.response?.data?.message || apiErrorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const wh = data?.workingHours;
+  const inputCls = "w-16 rounded-lg border border-[#E4E7EF] dark:border-[#262A38] bg-white dark:bg-[#13151D] px-2 py-1.5 text-[13px] text-[#0F1117] dark:text-[#F0F2FA] disabled:opacity-50";
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#1A1D27] shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between border-b border-[#E4E7EF] dark:border-[#262A38] px-5 py-4">
+          <div>
+            <h3 className="text-[16px] font-bold text-[#0F1117] dark:text-[#F0F2FA]">Call-back reminders</h3>
+            <p className="mt-0.5 text-[12.5px] text-[#8B92A9]">When a call isn't answered, remind the employee to call again this long later. Only working hours are counted.</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-[#8B92A9] hover:text-[#0F1117] dark:hover:text-white"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="space-y-3 px-5 py-4">
+          {!data && !err && <div className="flex items-center gap-2 text-[13px] text-[#8B92A9]"><Loader2 className="h-4 w-4 animate-spin" />Loading…</div>}
+          {rows.map((r, i) => (
+            <div key={r.key} className="rounded-xl border border-[#E4E7EF] dark:border-[#262A38] px-3 py-2.5">
+              <label className="flex items-center gap-2.5">
+                <input type="checkbox" className="h-4 w-4 accent-indigo-600" checked={!!r.enabled} disabled={!canEdit}
+                  onChange={(e) => { upd(i, "enabled", e.target.checked); if (e.target.checked && !r.enabled) { upd(i, "days", 0); upd(i, "hours", 2); } }} />
+                <span className="text-[13.5px] font-semibold text-[#0F1117] dark:text-[#F0F2FA]">{r.label}</span>
+                {!r.active && <span className="rounded-full bg-[#F0F2FA] dark:bg-[#262A38] px-2 py-0.5 text-[10.5px] text-[#8B92A9]">not shown to employees</span>}
+              </label>
+              {r.enabled ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2 pl-6 text-[13px] text-[#4B5168] dark:text-[#C8CDE0]">
+                  Remind after
+                  <input type="number" min={0} max={30} value={r.days} disabled={!canEdit} onChange={(e) => upd(i, "days", Math.max(0, Math.min(30, Number(e.target.value) || 0)))} className={inputCls} />
+                  days +
+                  <input type="number" min={0} max={23} value={r.hours} disabled={!canEdit} onChange={(e) => upd(i, "hours", Math.max(0, Math.min(23, Number(e.target.value) || 0)))} className={inputCls} />
+                  hours
+                </div>
+              ) : (
+                <p className="mt-1 pl-6 text-[12px] text-[#8B92A9]">Off: no automatic reminder (the employee can still pick a time).</p>
+              )}
+            </div>
+          ))}
+          {wh && (
+            <p className="text-[12px] text-[#8B92A9]">
+              Working hours: {hhmm(wh.shiftStartHour, wh.shiftStartMinute)} – {hhmm(wh.shiftEndHour, wh.shiftEndMinute)}
+              {wh.weeklyOffDays?.length ? ` · ${wh.weeklyOffDays.map((d) => DAY_NAMES[d]).join(", ")} off` : ""}
+              {wh.holidays ? ` · ${wh.holidays} holiday${wh.holidays === 1 ? "" : "s"}` : ""}. Change them in Attendance settings.
+              {" "}Example: 2 hours after a call at 5:30 PM, with work ending at 6:30 PM → 10:30 AM next working day.
+            </p>
+          )}
+          {!canEdit && data && <p className="text-[12px] text-amber-700 dark:text-amber-400">Only the company owner (super admin) can change these.</p>}
+          {err && <p className="text-[12.5px] text-red-600 dark:text-red-400">{err}</p>}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-[#E4E7EF] dark:border-[#262A38] px-5 py-3">
+          <button onClick={onClose} className="rounded-xl border border-[#E4E7EF] dark:border-[#262A38] px-3.5 py-2 text-[12.5px] font-semibold text-[#4B5168] dark:text-[#C8CDE0]">Close</button>
+          {canEdit && <button onClick={save} disabled={busy || !rows.length}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-[12.5px] font-semibold text-white disabled:opacity-60">
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Save</button>}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1274,6 +1359,7 @@ export default function CallMonitoring() {
   const [range, setRange] = useState(() => RANGE_PRESETS[0].get());
   const [employee, setEmployee] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [showTiming, setShowTiming] = useState(false);
 
   const query = useMemo(() => {
     const q = { startDate: range[0], endDate: range[1], tzOffset: String(TZ_OFFSET) };
@@ -1350,11 +1436,18 @@ export default function CallMonitoring() {
             </>}
           </p>
         </div>
-        <button onClick={refresh} disabled={state.loading}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F1117] dark:bg-[#F0F2FA] text-white dark:text-[#0F1117] text-[12px] font-semibold disabled:opacity-60">
-          <RefreshCw className={`w-3.5 h-3.5 ${state.loading ? "animate-spin" : ""}`} />Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setShowTiming(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E4E7EF] dark:border-[#262A38] bg-white dark:bg-[#1A1D27] text-[#0F1117] dark:text-[#F0F2FA] text-[12px] font-semibold hover:bg-[#F7F8FC] dark:hover:bg-[#262A38]">
+            <BellRing className="w-3.5 h-3.5" />Call-back reminders
+          </button>
+          <button onClick={refresh} disabled={state.loading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F1117] dark:bg-[#F0F2FA] text-white dark:text-[#0F1117] text-[12px] font-semibold disabled:opacity-60">
+            <RefreshCw className={`w-3.5 h-3.5 ${state.loading ? "animate-spin" : ""}`} />Refresh
+          </button>
+        </div>
       </div>
+      {showTiming && <FollowUpTimingModal canEdit={isSuperAdmin} onClose={() => setShowTiming(false)} />}
 
       {/* ── Filters ── */}
       <div className={`${card} p-3 mb-4 flex flex-wrap items-center gap-2`}>
