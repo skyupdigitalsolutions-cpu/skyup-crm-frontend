@@ -222,7 +222,7 @@ const TABS = [
 // Which stored sections each tab saves.
 const TAB_SECTIONS = {
   modules: ["modules"], statuses: ["statuses"], outcomes: ["outcomes"], temperatures: ["temperatures"],
-  lists: ["lists"], fields: ["leadFields", "customFields"], workflows: ["workflows"], alerts: ["alerts"],
+  lists: ["lists"], fields: ["leadFields", "customFields"], filters: ["customFields"], workflows: ["workflows"], alerts: ["alerts"],
   permissions: ["permissions"], general: ["general", "messaging", "dashboard"],
 };
 
@@ -276,7 +276,7 @@ export default function CustomizeCRM({ companyId, embedded = false }) {
     }
     return out;
   }, [saved, draft]);
-  const tabDirty = (id) => TAB_SECTIONS[id].some((s) => dirtySections.has(s));
+  const tabDirty = (id) => (TAB_SECTIONS[id] || []).some((s) => dirtySections.has(s));
 
   const set = (section, value) => setDraft((d) => ({ ...d, [section]: value }));
   const patch = (section, path, value) => setDraft((d) => {
