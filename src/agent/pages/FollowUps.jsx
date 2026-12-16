@@ -10,7 +10,7 @@ import { URGENCY_CFG, countBySource, countByUrgency, filterItems, groupItems, no
 import { fmtRelativeDay, fmtTime, maskPhone, telHref } from '../format.js';
 import { savePendingCall } from '../pendingCall.js';
 
-const URGENCY_FILTERS = [['all', 'All'], ['overdue', 'Overdue'], ['today', 'Due today'], ['upcoming', 'Upcoming'], ['missing', 'No date']];
+const URGENCY_FILTERS = [['all', 'All'], ['overdue', 'Overdue'], ['today', 'Due today'], ['upcoming', 'Upcoming'], ['missing', 'Not scheduled']];
 const SOURCE_FILTERS = [['all', 'All'], ['employee', 'Set by me'], ['auto', 'Automatic']];
 
 function Card({ it }) {

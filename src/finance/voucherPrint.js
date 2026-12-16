@@ -5,7 +5,24 @@
 // Online Payment, and the Particulars block (Prepared by / Authorised: POOJA;
 // "Amount received by" and signatures blank, by hand).
 import { SKYUP_LOGO, isSkyupCompany } from "../assets/skyupLogo";
-import { amountInWords } from "../utils/amountInWords";
+
+// Amount in words, built in here so the print never depends on another file
+// (a different utils/amountInWords on the server printed "Rupees Rupees Only").
+// 128039.16 → "One Lakh Twenty Eight Thousand Thirty Nine Rupees and Sixteen Paise Only"
+const W1 = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
+  "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const W10 = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+const w2 = (n) => (n < 20 ? W1[n] : `${W10[Math.floor(n / 10)]}${n % 10 ? " " + W1[n % 10] : ""}`);
+const w3 = (n) => [Math.floor(n / 100) ? `${W1[Math.floor(n / 100)]} Hundred` : "", n % 100 ? w2(n % 100) : ""].filter(Boolean).join(" ");
+function intWords(n) {
+  if (!n) return "Zero";
+  const cr = Math.floor(n / 1e7), lk = Math.floor((n % 1e7) / 1e5), th = Math.floor((n % 1e5) / 1e3), rest = n % 1e3;
+  return [cr ? `${intWords(cr)} Crore` : "", lk ? `${w2(lk)} Lakh` : "", th ? `${w2(th)} Thousand` : "", rest ? w3(rest) : ""].filter(Boolean).join(" ");
+}
+function rupeesInWords(amount) {
+  const p = Math.round(Math.abs(Number(amount) || 0) * 100), r = Math.floor(p / 100), ps = p % 100;
+  return `${intWords(r)} Rupees${ps ? ` and ${w2(ps)} Paise` : ""} Only`;
+}
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const rs = (n) => Math.floor(Math.round((Number(n) || 0) * 100) / 100).toLocaleString("en-IN");
@@ -28,15 +45,14 @@ function payLine(v) {
   return "Cash";
 }
 
-// The paper layout. Payment vouchers print no number; receipts keep their
-// receipt no. in the title bar.
+// The paper layout. Neither payment vouchers nor receipts print a number.
 // The same template prints payment receipts: only these words change
 // (v.labels overrides them); size, rows and structure stay identical.
 // Fixed names printed in the Particulars block (signatures stay by hand).
 const PREPARED_BY_NAME = "POOJA";
 const AUTHORISED_BY_NAME = "POOJA";
 
-const VOUCHER_LABELS = { title: "PAYMENT VOUCHER", head: "Debit Account Head", details: "Details of expenditure", final: "PAYABLE TOTAL", prepared: "Voucher Prepared by", doc: "Payment voucher" };
+const VOUCHER_LABELS = { title: "PAYMENT VOUCHER", head: "Debit Account Head", details: "Details of expenditure", final: "PAYABLE TOTAL", prepared: "Voucher Prepared by", payer: "Amount received by", doc: "Payment voucher" };
 
 // "(Being paid <account head> by <payment mode>)" printed on the row after the
 // details. The mode is the word from Excel (UPI, NEFT…) when it still agrees
@@ -69,6 +85,8 @@ function oneVoucher(v, coIn) {
   // Skyup's vouchers always carry the real Skyup logo (header + watermark).
   const co = isSkyupCompany(coIn) ? { ...coIn, logo: SKYUP_LOGO } : coIn;
   const lines = withNarration(v);
+  // Receipts have no TDS: print one total line (NET RECEIVED) instead of TOTAL / LESS TDS / total.
+  const noTds = !!v.labels && !Number(v.tdsAmount);
   const blanks = Math.max(0, MIN_ROWS - lines.length);
   const rows = lines.map((l) => `<tr class="data"><td class="c">${esc(d2(l.date))}</td><td>${esc(l.details)}</td><td class="r">${l.amount ? rs(l.amount) : ""}</td><td class="c">${l.amount ? ps(l.amount) : ""}</td></tr>`).join("")
     + Array.from({ length: blanks }, () => `<tr class="blank"><td></td><td></td><td></td><td></td></tr>`).join("");
@@ -82,7 +100,7 @@ function oneVoucher(v, coIn) {
       ${co.gstin ? `<div class="addr">GST No.: ${esc(co.gstin)}</div>` : ""}
     </header>
     <div class="titlebar">
-      ${v.labels ? `<div class="no">No.:<span class="dots">${v.voucherNo ? esc(v.voucherNo) : "&nbsp;"}</span></div>` : `<div></div>`}
+      <div></div>   <!-- no number on vouchers or receipts -->
       <div class="title">${esc(L.title)}</div>
       <div class="date">Date:<span class="dots">${esc(d2(v.voucherDate))}</span></div>
     </div>
@@ -92,20 +110,20 @@ function oneVoucher(v, coIn) {
       <colgroup><col style="width:16%"><col style="width:53%"><col style="width:17%"><col style="width:14%"></colgroup>
       <thead><tr><th>Date</th><th>${esc(L.details)}</th><th>Rs.</th><th>Ps.</th></tr></thead>
       <tbody>${rows}
-        <tr><td></td><td class="lbl"><span>TOTAL</span></td><td class="r">${rs(v.total)}</td><td class="c">${ps(v.total)}</td></tr>
-        <tr><td></td><td class="lbl"><span>LESS TDS ${Number(v.tdsPercent) ? `${esc(v.tdsPercent)} ` : ""}%</span></td><td class="r">${v.tdsAmount ? rs(v.tdsAmount) : ""}</td><td class="c">${v.tdsAmount ? ps(v.tdsAmount) : ""}</td></tr>
+        ${noTds ? "" : `<tr><td></td><td class="lbl"><span>TOTAL</span></td><td class="r">${rs(v.total)}</td><td class="c">${ps(v.total)}</td></tr>
+        <tr><td></td><td class="lbl"><span>LESS TDS ${Number(v.tdsPercent) ? `${esc(v.tdsPercent)} ` : ""}%</span></td><td class="r">${v.tdsAmount ? rs(v.tdsAmount) : ""}</td><td class="c">${v.tdsAmount ? ps(v.tdsAmount) : ""}</td></tr>`}
         <tr><td></td><td class="lbl"><span>${esc(L.final)}</span></td><td class="r">${rs(v.payableTotal)}</td><td class="c">${ps(v.payableTotal)}</td></tr>
       </tbody>
     </table>
     </div>
     <div class="box">
-      <div class="ln">RUPEES<span class="dots">${esc(wordsLine(v.payableTotal != null && v.payableTotal !== "" ? amountInWords(Number(v.payableTotal) || 0) : v.amountInWords))}</span></div>
+      <div class="ln">RUPEES<span class="dots">${esc(v.payableTotal != null && v.payableTotal !== "" ? rupeesInWords(v.payableTotal) : wordsLine(v.amountInWords))}</span></div>
       <div class="ln">CASH/Cheque No./ Online Payment :<span class="dots">${payLine(v)}</span></div>
     </div>
     <table class="sig">
       <colgroup><col style="width:28%"><col style="width:41%"><col style="width:31%"></colgroup>
       <tr><th class="l">Particulars</th><th>Name</th><th>Signature</th></tr>
-      <tr><td>Amount received by</td><td></td><td></td></tr>
+      ${L.payer ? `<tr><td>${esc(L.payer)}</td><td class="nm">${esc(v.payerName || "")}</td><td></td></tr>` : ""}
       <tr><td>${esc(L.prepared)}</td><td class="nm">${esc(PREPARED_BY_NAME)}</td><td></td></tr>
       <tr><td>Authorised Person</td><td class="nm">${esc(AUTHORISED_BY_NAME)}</td><td></td></tr>
     </table>
@@ -205,8 +223,9 @@ export function renderVoucherHtml(v, co = {}, { copies = [""], preview = false, 
           var font = function (px) { return cs.fontStyle + " " + cs.fontWeight + " " + px + "px " + cs.fontFamily; };
           var width = function (t, px) { ctx.font = font(px || base); return ctx.measureText(t).width; };
           var fits = function (t) { return width(t) <= avail; };
-          // Text in brackets — the "(Being …)" narration — always starts its own row.
-          var parts = text.split(/\\s+(?=\\()/).filter(Boolean);
+          // Only the "(Being …)" narration starts its own row (other brackets,
+          // e.g. a receipt's "(of ₹59,000)", stay on their line).
+          var parts = text.split(/\\s+(?=\\(\\s*being\\b)/i).filter(Boolean);
           var out = [];                                   // [{ t, px }]
           parts.forEach(function (part) {
             if (fits(part)) { out.push({ t: part }); return; }

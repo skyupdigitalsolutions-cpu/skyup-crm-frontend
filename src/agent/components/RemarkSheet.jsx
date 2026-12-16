@@ -8,6 +8,26 @@ import { clearReturnedCall } from '../pendingCall.js';
 import Sheet from './Sheet.jsx';
 
 const NEEDS_FOLLOWUP = ['Call Back Later', 'Interested', 'Client Meeting', 'Proposal Sent'];
+// Outcomes come from the company's Customize CRM → Call outcomes (same as the mobile
+// app), so an outcome the admin adds — e.g. "Junk – not our service" — shows here too.
+// Falls back to the standard lists. Invalid has its own flow; Converted stays in the app.
+function outcomeSetsOf(c) {
+  const arr = Array.isArray(c?.outcomes)
+    ? c.outcomes.filter((o) => o && o.key && o.active !== false).sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+    : [];
+  if (!arr.length) return { answered: OUTCOMES_ANSWERED, notAnswered: OUTCOMES_NOT_ANSWERED, other: [], byKey: {} };
+  const byKey = Object.fromEntries(arr.map((o) => [o.key, o]));
+  const usable = arr.filter((o) => o.key !== 'Invalid' && o.key !== 'Converted');   // Invalid has its own chip
+  const isNotAns = (o) => o.group === 'notAnswered' || (o.group !== 'other' && o.countsAsConnected === false);
+  const notAnswered = usable.filter(isNotAns).map((o) => o.key);
+  const other = usable.filter((o) => !isNotAns(o) && o.group === 'other').map((o) => o.key);
+  const answered = usable.filter((o) => !isNotAns(o) && o.group !== 'other').map((o) => o.key);
+  return {
+    answered: answered.length ? answered : OUTCOMES_ANSWERED,
+    notAnswered: notAnswered.length ? notAnswered : OUTCOMES_NOT_ANSWERED,
+    other, byKey,
+  };
+}
 export const MEETING_TYPES = ['In-Person', 'Site Visit', 'Demo', 'Video Call', 'Phone Call'];
 const OTHER = '__other__';
 
@@ -22,6 +42,7 @@ export default function RemarkSheet({ open, onClose, lead, afterCall, call, onSa
   const industryField = leadField('industry', cust);
   const serviceField = leadField('service', cust);
   const multiService = serviceField.multiple !== false;
+  const OUT = useMemo(() => outcomeSetsOf(cust), [cust]);
 
   const [outcome, setOutcome] = useState('');
   const [remark, setRemark] = useState('');
@@ -44,13 +65,15 @@ export default function RemarkSheet({ open, onClose, lead, afterCall, call, onSa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, lead && lead.id]);
 
-  const notAnswered = OUTCOMES_NOT_ANSWERED.includes(outcome);
-  const isNI = outcome === 'Not Interested';
-  const isInvalid = outcome === 'Invalid';
-  const isMeeting = outcome === 'Client Meeting';
+  const oc = OUT.byKey[outcome] || null;                     // the company's settings for this outcome
+  const notAnswered = OUT.notAnswered.includes(outcome);
+  const isNI = outcome === 'Not Interested' || oc?.behavior === 'notInterested';
+  const isInvalid = outcome === 'Invalid' || oc?.behavior === 'invalid';   // incl. own outcomes set to "Run Invalid flow"
+  const isMeeting = outcome === 'Client Meeting' || oc?.behavior === 'clientMeeting';
   const verifying = isInvalid && lead && lead.invalidStage === 'verification';
-  const showFollowUp = outcome && !isNI && !isInvalid;
-  const showDetails = OUTCOMES_ANSWERED.includes(outcome) && !isNI && (industryField.visible !== false || serviceField.visible !== false);
+  const showFollowUp = outcome && !isNI && !isInvalid && oc?.followUp !== 'none';
+  const followUpRequired = outcome === 'Call Back Later' || oc?.followUp === 'required';
+  const showDetails = OUT.answered.includes(outcome) && !isNI && (industryField.visible !== false || serviceField.visible !== false);
 
   const quickFollowUp = (hours) => {
     const d = new Date(Date.now() + hours * 3600 * 1000);
@@ -69,20 +92,20 @@ export default function RemarkSheet({ open, onClose, lead, afterCall, call, onSa
     if (!outcome) { setError('Choose what happened on the call.'); return; }
     if (isInvalid && !remark.trim()) { setError('Write why this number is invalid.'); return; }
     if (!notAnswered && !isInvalid && !remark.trim()) { setError('Add a short remark about the call.'); return; }
-    if (outcome === 'Call Back Later' && !followUp) { setError('Pick when to call back.'); return; }
+    if (followUpRequired && !isMeeting && !followUp) { setError('Pick when to call back.'); return; }
     if (isMeeting && !followUp) { setError('Set the date and time of the client meeting.'); return; }
     setBusy(true); setError('');
     try {
       const text = remark.trim() || outcome;
       if (isInvalid) {
-        const res = await markLeadInvalid(lead.id, { remark: text, reject });
+        const res = await markLeadInvalid(lead.id, { remark: outcome !== 'Invalid' && !text.startsWith(outcome) ? `${outcome}: ${text}` : text, reject });
         const msg = (res && res.message) || (res && res.isClosed ? 'Lead verified Invalid and closed.' : 'Lead marked Invalid and sent for verification.');
         finishCall(text);
         onSaved?.({ status: 'Invalid', ...(res && res.isClosed ? { isClosed: true } : {}) }, { message: msg });
         onClose();
         return;
       }
-      if (isNI) {
+      if (isNI && outcome === 'Not Interested') {
         await markNotInterested(lead.id, text);
         finishCall(text);
         onSaved?.({ status: 'Not Interested', lastOutcome: outcome, remark: text });
@@ -122,19 +145,22 @@ export default function RemarkSheet({ open, onClose, lead, afterCall, call, onSa
 
       <div className="group-label">They answered</div>
       <div className="chip-grid">
-        {OUTCOMES_ANSWERED.map((o) => (
+        {OUT.answered.map((o) => (
           <button key={o} className={`chip${outcome === o ? ' on' : ''}`} onClick={() => setOutcome(o)}>{o}</button>
         ))}
       </div>
       <div className="group-label">They didn’t answer</div>
       <div className="chip-grid">
-        {OUTCOMES_NOT_ANSWERED.map((o) => (
+        {OUT.notAnswered.map((o) => (
           <button key={o} className={`chip${outcome === o ? ' on' : ''}`} onClick={() => setOutcome(o)}>{o}</button>
         ))}
       </div>
       <div className="group-label">Other</div>
       <div className="chip-grid">
         <button className={`chip${isInvalid ? ' on' : ''}`} onClick={() => setOutcome('Invalid')}>Invalid</button>
+        {OUT.other.map((o) => (
+          <button key={o} className={`chip${outcome === o ? ' on' : ''}`} onClick={() => setOutcome(o)}>{o}</button>
+        ))}
       </div>
 
       {verifying ? (

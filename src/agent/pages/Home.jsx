@@ -14,6 +14,7 @@ import ConfirmSheet from '../components/ConfirmSheet.jsx';
 import { leadStats } from '../dashboardStats.js';
 import { IconPin } from '../components/icons.jsx';
 import { STATUS_OPTIONS, TEMPERATURES } from '../constants.js';
+import { useCustomization } from '../customization.js';
 
 const STATUS = {
   active: { label: 'Working', color: 'var(--green)' },
@@ -140,6 +141,12 @@ function TodayCalls() {
 export default function Home() {
   const { user } = useAuth();
   const { leads, loading } = useLeads();
+  const cust = useCustomization();
+  // Status chips = the company's own active statuses (e.g. an added "Junk"), else the standard set.
+  const statusChips = useMemo(() => {
+    const list = Array.isArray(cust?.statuses) ? cust.statuses.filter((x) => x && x.key && x.active !== false) : [];
+    return list.length ? [...list].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map((x) => x.key) : STATUS_OPTIONS;
+  }, [cust]);
 
   const { due, counts } = useMemo(() => {
     const endToday = new Date(); endToday.setHours(23, 59, 59, 999);
@@ -182,7 +189,7 @@ export default function Home() {
         <div className="section">
           <div className="section-head"><h2>Lead status</h2></div>
           <div className="chips">
-            {STATUS_OPTIONS.map((st) => <Link key={st} className="chip" to={`/agent/leads?status=${encodeURIComponent(st)}`}>{st} ({stats.byStatus[st] || 0})</Link>)}
+            {statusChips.map((st) => <Link key={st} className="chip" to={`/agent/leads?status=${encodeURIComponent(st)}`}>{st} ({stats.byStatus[st] || 0})</Link>)}
           </div>
           <div className="section-head" style={{ marginTop: 14 }}><h2>Lead temperature</h2></div>
           <div className="chips">

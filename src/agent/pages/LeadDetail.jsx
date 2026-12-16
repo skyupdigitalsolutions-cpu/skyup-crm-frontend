@@ -14,6 +14,7 @@ import { TopBar } from '../components/Shell.jsx';
 import { useToast } from '../components/Toast.jsx';
 import Sheet from '../components/Sheet.jsx';
 import { IconPlus, IconChat, IconDownload, IconEdit, IconPhone, IconSpark } from '../components/icons.jsx';
+import { useCustomization } from '../customization.js';
 
 export default function LeadDetail() {
   const { id } = useParams();
@@ -94,6 +95,29 @@ export default function LeadDetail() {
       setParams(next, { replace: true });
     }
   }, [params, setParams, id]);
+
+  // Company lead fields (Customize CRM → Lead Fields / Lead Filters) the employee may see. Editable ones can be
+  // set right here, so the "Filter and sort" dropdowns on the Leads page have values to filter by.
+  const cust = useCustomization();
+  const extraFields = (Array.isArray(cust?.customFields) ? cust.customFields : [])
+    .filter((f) => f && f.key && f.active !== false && f.employeeVisible !== false)
+    .sort((a, b) => (b.filterable ? 1 : 0) - (a.filterable ? 1 : 0) || (a.order ?? 99) - (b.order ?? 99));
+  const cfValue = (key) => { const v = lead?.customFields?.[key]; return Array.isArray(v) ? v.join(', ') : (v ?? ''); };
+  const changeCustom = async (f, raw) => {
+    const value = f.type === 'multiselect' ? (raw ? [raw] : []) : raw;
+    const prev = lead.customFields || {};
+    const next = { ...prev, [f.key]: value };
+    setLead((l) => ({ ...l, customFields: next }));
+    patchLocal(id, { customFields: next });
+    try {
+      await updateLead(id, { customFields: { [f.key]: value } });
+      toast(`${f.label} updated`);
+    } catch (e) {
+      setLead((l) => ({ ...l, customFields: prev }));
+      patchLocal(id, { customFields: prev });
+      toast(e.message);
+    }
+  };
 
   const change = async (field, value, label) => {
     const prev = lead[field];
@@ -238,6 +262,32 @@ export default function LeadDetail() {
             {lead.initialRemark ? <div className="kv-row"><dt>Enquiry</dt><dd>{lead.initialRemark}</dd></div> : null}
           </dl>
         </div>
+
+        {extraFields.length ? (
+          <div className="section">
+            <div className="section-head"><h2>More details</h2></div>
+            {extraFields.map((f) => {
+              const v = cfValue(f.key);
+              const canEdit = f.employeeEditable !== false;
+              const isChoice = (f.type === 'select' || f.type === 'multiselect') && Array.isArray(f.options) && f.options.length;
+              return (
+                <label className="field" key={f.key}><span>{f.label}{f.filterable ? <span className="small muted"> · used as a filter</span> : null}</span>
+                  {!canEdit ? <p className="small" style={{ margin: 0 }}>{v || '—'}</p>
+                    : isChoice ? (
+                      <select className="select" value={String(v).split(', ')[0] || ''} onChange={(e) => changeCustom(f, e.target.value)} aria-label={f.label}>
+                        <option value="">Not set</option>
+                        {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    ) : (
+                      <input className="input" defaultValue={v} key={`${f.key}:${v}`} placeholder={f.placeholder || ''} aria-label={f.label}
+                        type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}
+                        onBlur={(e) => { if (e.target.value !== String(v)) changeCustom(f, e.target.value); }} />
+                    )}
+                </label>
+              );
+            })}
+          </div>
+        ) : null}
 
         {meetings && meetings.length ? (
           <div className="section">

@@ -121,6 +121,8 @@ export default function DailyReport() {
   const employees   = data?.employees   || [];
   const followUps   = data?.followUps   || [];
   const missingFollowUps = data?.missingFollowUps || [];
+  // The list holds the first 200; the server also sends the real number.
+  const missingCount = Math.max(Number(summary.missingFollowUpCount) || 0, missingFollowUps.length);
   const conversions = data?.conversions || [];
 
   const goBack    = () => setViewDate(d => addDays(d, -1));
@@ -155,7 +157,7 @@ export default function DailyReport() {
     { k: 'overview',    l: 'Overview',          count: null },
     { k: 'agents',      l: 'Employee Activity',  count: employees.filter(e => e.callsToday > 0 || e.leads > 0).length },
     { k: 'leads',       l: 'New Leads',          count: leads.length },
-    { k: 'followups',   l: 'Follow-ups',         count: followUps.filter(f => f.urgency !== 'upcoming').length + missingFollowUps.length },
+    { k: 'followups',   l: 'Follow-ups',         count: followUps.filter(f => f.urgency !== 'upcoming').length + missingCount },
     { k: 'conversions', l: 'Conversions',        count: conversions.length },
     // Always listed; locked (upgrade prompt) when not in the plan.
     showOutcomesTab
@@ -470,7 +472,7 @@ export default function DailyReport() {
           </Card>
 
           {/* ── No follow-up date ever set (24h+) ─────────────────────────── */}
-          <Card title="No follow-up date set (24h+)" badge={missingFollowUps.length} bc="#DC2626">
+          <Card title={missingCount > missingFollowUps.length ? `Not scheduled — open leads with no follow-up (added 24h+ ago) · showing ${missingFollowUps.length} of ${missingCount}` : "Not scheduled — open leads with no follow-up (added 24h+ ago)"} badge={missingCount} bc="#DC2626">
             {missingFollowUps.length === 0 ? (
               <p className="text-[13px] text-[#8B92A9]">
                 Every lead from {formatMedium(viewDate)} that's 24h+ old has a follow-up scheduled. 🎉

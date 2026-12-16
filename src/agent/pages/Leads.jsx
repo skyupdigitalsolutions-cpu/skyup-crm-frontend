@@ -7,13 +7,23 @@ import { IconFilter, IconRefresh, IconSearch } from '../components/icons.jsx';
 import Sheet from '../components/Sheet.jsx';
 import { DATE_PRESETS, SORTS, activeFilterCount, applyLeadFilters, distinct, sortLeads } from '../leadFilters.js';
 import { getFilterOptions } from '../api.js';
+import { useCustomization } from '../customization.js';
 
-const STATUS_FILTERS = ['All', 'New', 'In Progress', 'Interested', 'Converted', 'Not Interested'];
+const DEFAULT_STATUS_FILTERS = ['All', 'New', 'In Progress', 'Interested', 'Converted', 'Not Interested'];
+// Status chips = the company's own active statuses (Customize CRM), so a status the
+// admin adds (e.g. "Junk") gets its own filter. Falls back to the standard set.
+function statusFiltersOf(c) {
+  const list = Array.isArray(c?.statuses) ? c.statuses.filter((x) => x && x.key && x.active !== false) : [];
+  if (!list.length) return DEFAULT_STATUS_FILTERS;
+  return ['All', ...[...list].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map((x) => x.key)];
+}
 const TEMP_FILTERS = ['Hot', 'Warm', 'Cold'];
 const PAGE = 50;
 
 export default function Leads() {
   const { leads, loading, error, refresh } = useLeads();
+  const cust = useCustomization();
+  const STATUS_FILTERS = useMemo(() => statusFiltersOf(cust), [cust]);
   const [params, setParams] = useSearchParams();
   const [customFilters, setCustomFilters] = useState([]);
   useEffect(() => { let on = true; getFilterOptions().then((x) => { if (on) setCustomFilters(x); }); return () => { on = false; }; }, []);
@@ -42,6 +52,12 @@ export default function Leads() {
     setLimit(PAGE);
   };
 
+  // Custom-field filter values from the address (cf_<key>=value). Must be worked out BEFORE `filtered`
+  // uses it — it used to be declared after, which broke the page as soon as it rendered.
+  const custom = useMemo(() => {
+    const out = {}; customFilters.forEach((cf) => { const v = params.get(`cf_${cf.key}`); if (v) out[cf.key] = v; });
+    return out;
+  }, [customFilters, params]);
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     let list = leads;
@@ -52,10 +68,9 @@ export default function Leads() {
     }
     list = applyLeadFilters(list, { q: needle, status, temp, date, from, to, industry, source, custom });
     return view === 'followups' ? list : sortLeads(list, sort);
-  }, [leads, q, status, temp, view, date, from, to, industry, source, sort, customFilters, params]);
+  }, [leads, q, status, temp, view, date, from, to, industry, source, sort, custom]);
   const industries = useMemo(() => distinct(leads, 'industry'), [leads]);
   const sources = useMemo(() => distinct(leads, 'source'), [leads]);
-  const custom = {}; customFilters.forEach((cf) => { const v = params.get(`cf_${cf.key}`); if (v) custom[cf.key] = v; });
   const customActive = Object.keys(custom).length;
   const filterCount = activeFilterCount({ status, temp, date, industry, source }) + customActive;
   const clearAll = () => { setParams(new URLSearchParams(view ? { view } : {}), { replace: true }); setQ(''); setLimit(PAGE); };

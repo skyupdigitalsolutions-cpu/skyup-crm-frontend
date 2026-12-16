@@ -291,6 +291,8 @@ export function formatLead(lead) {
     lastCalledAt: lastCall?.calledAt || null,
     isClosed: !!lead?.isClosed,
     invalidStage: lead?.invalidStage || null,
+    // custom lead fields (Customize CRM) — the "Filter and sort" dropdowns filter on these
+    customFields: lead?.customFields && typeof lead.customFields === 'object' ? lead.customFields : {},
   };
 }
 

@@ -35,7 +35,8 @@ export function printReceipt({ invoice: inv, payment: p, seller = {} }, win = nu
     total: amount, tdsPercent: 0, tdsAmount: 0, payableTotal: amount,
     amountInWords: amountInWords(amount),
     paymentMode, paymentRef,
-    labels: { title: "PAYMENT RECEIPT", head: "Received from", details: "Details of payment", final: "NET RECEIVED", prepared: "Receipt Prepared by", doc: `Receipt ${p.receiptNumber || ""}` },
+    payerName: inv.customerName || "",           // the customer pays; Skyup receives
+    labels: { title: "PAYMENT RECEIPT", head: "Received from", details: "Details of payment", final: "TOTAL RECEIVED", prepared: "Receipt Prepared by", payer: "Amount paid by", doc: `Receipt ${p.receiptNumber || ""}` },
   };
   printVoucher(receipt, seller, {}, win);
 }

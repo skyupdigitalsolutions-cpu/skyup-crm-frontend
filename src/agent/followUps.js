@@ -32,8 +32,9 @@ export function initials(name) {
 
 export function waitingLabel(hours) {
   const h = Math.max(0, Number(hours) || 0);
-  if (h < 48) return `${h}h · no date`;                       // short enough for the card's pill
-  return `${Math.floor(h / 24)} days · no date`;
+  // "Not scheduled" = open lead with no follow-up set at all (was "no date", which confused people)
+  if (h < 48) return `Not scheduled · added ${h}h ago`;
+  return `Not scheduled · added ${Math.floor(h / 24)}d ago`;
 }
 
 // A blank / whitespace-only remark is no remark (never draw an empty quote box).

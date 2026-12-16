@@ -20,7 +20,7 @@ import { PALETTE_CLASSES } from "../../utils/statusConfig";
 import {
   Settings2, LayoutGrid, Tags, PhoneCall, Thermometer, ListChecks, FileText, Workflow,
   BellRing, ShieldCheck, Palette, Save, RotateCcw, Plus, Trash2, ChevronUp, ChevronDown,
-  Loader2, CheckCircle2, AlertCircle, Lock, X, ChevronRight, MessageSquare,
+  Loader2, CheckCircle2, AlertCircle, Lock, X, ChevronRight, MessageSquare, Filter,
 } from "lucide-react";
 
 const META = getCustomizationMeta();
@@ -212,6 +212,7 @@ const TABS = [
   { id: "temperatures", label: "Lead Quality",    icon: Thermometer },
   { id: "lists",        label: "Dropdown Lists",  icon: ListChecks },
   { id: "fields",       label: "Lead Fields",     icon: FileText },
+  { id: "filters",      label: "Lead Filters",    icon: Filter },
   { id: "workflows",    label: "Workflows",       icon: Workflow },
   { id: "alerts",       label: "Alerts & Reminders", icon: BellRing },
   { id: "permissions",  label: "Permissions",     icon: ShieldCheck },
@@ -435,6 +436,7 @@ export default function CustomizeCRM({ companyId, embedded = false }) {
           {tab === "temperatures" && <TemperaturesTab {...props} />}
           {tab === "lists"        && <ListsTab {...props} />}
           {tab === "fields"       && <FieldsTab {...props} />}
+          {tab === "filters"      && <FiltersTab {...props} />}
           {tab === "workflows"    && <WorkflowsTab {...props} />}
           {tab === "alerts"       && <AlertsTab {...props} automations={automations} saveAutomation={saveAutomation} />}
           {tab === "permissions"  && <PermissionsTab {...props} />}
@@ -834,6 +836,108 @@ function FieldsTab({ draft, set, patch, ro }) {
           ))}
         </div>
       </Section>
+    </>
+  );
+}
+
+// ── FILTERS ──────────────────────────────────────────────────────────────────
+// Filters on the leads list (employee web, mobile app, admin). Status, quality,
+// date, source and industry are built in. Every filter added here is a lead
+// field (a dropdown) marked "Use as filter", so employees fill it in on the lead
+// and then filter by it. The server uses at most MAX_FILTERS of them.
+const MAX_FILTERS = 6;
+const BUILT_IN_FILTERS = ["Status", "Quality (Hot / Warm / Cold)", "Date added", "Source", "Industry"];
+function FiltersTab({ draft, set, ro }) {
+  const cf = draft.customFields;
+  const [name, setName] = useState("");
+  const [opts, setOpts] = useState([]);
+  const [err, setErr] = useState("");
+  const filters = cf.map((f, i) => ({ f, i })).filter(({ f }) => f.filterable);
+  const activeCount = filters.filter(({ f }) => f.active).length;
+  const full = activeCount >= MAX_FILTERS;
+  const spare = cf.map((f, i) => ({ f, i })).filter(({ f }) => !f.filterable && f.active);
+  const upd = (i, k, v) => set("customFields", cf.map((f, j) => (j === i ? { ...f, [k]: v } : f)));
+
+  const add = () => {
+    const label = name.trim();
+    if (!label) { setErr("Enter a name for the filter."); return; }
+    if (cf.some((f) => String(f.label || "").trim().toLowerCase() === label.toLowerCase())) { setErr("A field with this name already exists. Turn it on from the list below instead."); return; }
+    if (opts.length < 2) { setErr("Add at least two options to choose from."); return; }
+    if (full) { setErr(`You can have up to ${MAX_FILTERS} filters. Turn one off first.`); return; }
+    set("customFields", [...cf, {
+      key: "", label, type: "select", options: opts, filterable: true, required: false, active: true,
+      showInList: false, showInForm: true, employeeVisible: true, employeeEditable: true,
+      placeholder: "", helpText: "", order: cf.length + 1,
+    }]);
+    setName(""); setOpts([]); setErr("");
+  };
+
+  return (
+    <>
+      <Section title="Built-in filters" desc="Always available on the leads list for employees and admins. Lead statuses you add (for example Junk) show up in the Status filter automatically.">
+        <div className="flex flex-wrap gap-2">
+          {BUILT_IN_FILTERS.map((b) => (
+            <span key={b} className="px-3 py-1.5 rounded-full text-[12px] bg-[#F1F3F8] dark:bg-[#1A1E2A] text-[#4A5270] dark:text-[#B7BCD4]">{b}</span>
+          ))}
+        </div>
+      </Section>
+
+      <Section title={`Your filters · ${activeCount} of ${MAX_FILTERS}`}
+        desc="Each filter is a dropdown on the lead. Employees choose a value on the lead, and everyone can filter the leads list by it. Save at the top to apply.">
+        {filters.length === 0 && <p className="text-[12px] text-[#8B92A9] italic mb-3">No filters yet. Add one below.</p>}
+        <div className="space-y-2">
+          {filters.map(({ f, i }) => (
+            <div key={f.key || `flt-${i}`} className={`rounded-xl border border-[#E4E7EF] dark:border-[#262A38] p-3 space-y-3 ${!f.active ? "opacity-60" : ""}`}>
+              <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+                <input value={f.label} disabled={ro} placeholder="Filter name" onChange={(e) => upd(i, "label", e.target.value)} className={INPUT} />
+                {!ro && <button type="button" onClick={() => upd(i, "filterable", false)} className="px-2.5 py-2 text-[12px] text-[#8B92A9] hover:text-red-500" title="Stop using as a filter (the field and its values stay on the leads)">Remove filter</button>}
+              </div>
+              {(f.type === "select" || f.type === "multiselect") ? (
+                <Field label="Options">
+                  {ro ? <p className="text-[12px]">{f.options.join(", ")}</p> : <TagEditor items={f.options} onChange={(v) => upd(i, "options", v)} placeholder="Add an option" />}
+                </Field>
+              ) : (
+                <p className="text-[11.5px] text-[#8B92A9]">{FIELD_TYPE_LABEL[f.type] || f.type} field: the filter lists the values already saved on leads.</p>
+              )}
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                <Toggle small on={f.active} disabled={ro || (!f.active && full)} onChange={(v) => upd(i, "active", v)} label="On" />
+                <Toggle small on={f.employeeEditable} disabled={ro} onChange={(v) => set("customFields", cf.map((x, j) => (j === i ? { ...x, employeeEditable: v, employeeVisible: v ? true : x.employeeVisible } : x)))} label="Employees can set it on a lead" />
+                <Toggle small on={f.showInForm} disabled={ro} onChange={(v) => upd(i, "showInForm", v)} label="Ask when adding a lead" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      {!ro && (
+        <Section title="Add a filter" desc="For example “Lead reason” with options Job seeker, Wrong number, Not our service.">
+          {err && <p className="text-[12px] text-red-500 mb-2">{err}</p>}
+          <div className="space-y-3">
+            <Field label="Filter name">
+              <input value={name} onChange={(e) => { setName(e.target.value); setErr(""); }} placeholder="Lead reason" className={INPUT} maxLength={40} />
+            </Field>
+            <Field label="Options">
+              <TagEditor items={opts} onChange={(v) => { setOpts(v); setErr(""); }} placeholder="Add an option and press Enter" />
+            </Field>
+            <button type="button" onClick={add} disabled={full}
+              className="px-3 py-2 rounded-xl bg-[#2563EB] text-white text-[12px] font-semibold flex items-center gap-1 disabled:opacity-50"><Plus className="w-3.5 h-3.5" /> Add filter</button>
+            {full && <p className="text-[11.5px] text-[#8B92A9]">All {MAX_FILTERS} filter slots are in use. Turn one off or remove it to add another.</p>}
+          </div>
+          {spare.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-[#E4E7EF] dark:border-[#262A38]">
+              <p className="text-[12px] text-[#8B92A9] mb-2">Or use a lead field you already have:</p>
+              <div className="flex flex-wrap gap-2">
+                {spare.map(({ f, i }) => (
+                  <button key={f.key || `sp-${i}`} type="button" disabled={full} onClick={() => upd(i, "filterable", true)}
+                    className="px-3 py-1.5 rounded-full text-[12px] border border-[#E4E7EF] dark:border-[#262A38] hover:border-[#2563EB] disabled:opacity-50 flex items-center gap-1">
+                    <Plus className="w-3 h-3" /> {f.label || "Untitled field"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </Section>
+      )}
     </>
   );
 }
