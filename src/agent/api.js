@@ -287,7 +287,8 @@ export function formatLead(lead) {
       : null),
     temperature: lead?.temperature || lead?.Quality || null,
     callHistory,
-    lastOutcome: lastCall?.outcome || null,
+    // latest call entry that HAS an outcome (an automatic call-log entry after it has none)
+    lastOutcome: ([...callHistory].reverse().find((h) => h && h.outcome) || {}).outcome || null,
     lastCalledAt: lastCall?.calledAt || null,
     isClosed: !!lead?.isClosed,
     invalidStage: lead?.invalidStage || null,

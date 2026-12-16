@@ -24,6 +24,13 @@ export default function Leads() {
   const { leads, loading, error, refresh } = useLeads();
   const cust = useCustomization();
   const STATUS_FILTERS = useMemo(() => statusFiltersOf(cust), [cust]);
+  // Outcome filter = the company's active call outcomes (Customize CRM) + outcomes found on leads, + never called.
+  const outcomeOptions = useMemo(() => {
+    const fromCust = (Array.isArray(cust?.outcomes) ? cust.outcomes : []).filter((o) => o && o.key && o.active !== false)
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map((o) => o.key);
+    const seen = [...new Set(leads.map((l) => l.lastOutcome).filter(Boolean))];
+    return [...new Set([...fromCust, ...seen]), 'Not called yet'];
+  }, [cust, leads]);
   const [params, setParams] = useSearchParams();
   const [customFilters, setCustomFilters] = useState([]);
   useEffect(() => { let on = true; getFilterOptions().then((x) => { if (on) setCustomFilters(x); }); return () => { on = false; }; }, []);
@@ -34,6 +41,7 @@ export default function Leads() {
   const from = params.get('from') || '';
   const to = params.get('to') || '';
   const industry = params.get('industry') || '';
+  const outcome = params.get('outcome') || '';
   const source = params.get('source') || '';
   const sort = params.get('sort') || 'recent';
   const [sheet, setSheet] = useState(false);
@@ -66,13 +74,13 @@ export default function Leads() {
       list = list.filter((l) => l.followUpDate && new Date(l.followUpDate) <= end)
         .sort((a, b) => new Date(a.followUpDate) - new Date(b.followUpDate));
     }
-    list = applyLeadFilters(list, { q: needle, status, temp, date, from, to, industry, source, custom });
+    list = applyLeadFilters(list, { q: needle, status, temp, date, from, to, industry, source, outcome, custom });
     return view === 'followups' ? list : sortLeads(list, sort);
-  }, [leads, q, status, temp, view, date, from, to, industry, source, sort, custom]);
+  }, [leads, q, status, temp, view, date, from, to, industry, source, outcome, sort, custom]);
   const industries = useMemo(() => distinct(leads, 'industry'), [leads]);
   const sources = useMemo(() => distinct(leads, 'source'), [leads]);
   const customActive = Object.keys(custom).length;
-  const filterCount = activeFilterCount({ status, temp, date, industry, source }) + customActive;
+  const filterCount = activeFilterCount({ status, temp, date, industry, source, outcome }) + customActive;
   const clearAll = () => { setParams(new URLSearchParams(view ? { view } : {}), { replace: true }); setQ(''); setLimit(PAGE); };
 
   // Render 50 rows at a time; load more as the list end scrolls into view.
@@ -168,6 +176,12 @@ export default function Leads() {
             </select>
           </label>
         ) : null}
+        <label className="field"><span>Last call outcome</span>
+          <select className="select" value={outcome} onChange={(e) => setParam('outcome', e.target.value)} aria-label="Last call outcome">
+            <option value="">All outcomes</option>
+            {outcomeOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        </label>
         {customFilters.map((cf) => (
           cf.values && cf.values.length ? (
             <label className="field" key={cf.key}><span>{cf.label}</span>

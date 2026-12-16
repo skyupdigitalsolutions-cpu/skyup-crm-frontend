@@ -1932,7 +1932,8 @@ function mapLead(l) {
     scheduledCalls: Array.isArray(l.scheduledCalls) ? l.scheduledCalls : [],
     previousAgents: Array.isArray(l.previousAgents) ? l.previousAgents : [],
     reassignCount:  l.reassignCount  || 0,
-    lastOutcome:    lastCall?.outcome  || null,
+    // latest call entry that HAS an outcome (an automatic call-log entry after it has none)
+    lastOutcome:    ([...(Array.isArray(l.callHistory) ? l.callHistory : [])].reverse().find((h) => h && h.outcome) || {}).outcome || null,
     lastCalledAt:   lastCall?.calledAt || null,
     lastRemark:     lastCall?.remark   || null,
     isClosed:         l.isClosed        || false,
@@ -2003,6 +2004,8 @@ export default function AdminLeadsPage() {
   const [filterProject, setFilterProject] = useState("All");
   const [filterLang,    setFilterLang]    = useState("");
   const [filterProposal, setFilterProposal] = useState("All"); // All | sent | not_sent
+  const [filterOutcome, setFilterOutcome] = useState("All");   // last call outcome | "none" = never called
+  const [filterCustom,  setFilterCustom]  = useState({});      // Customize CRM → Lead Filters: { key: value }
   const [projects,      setProjects]      = useState([]);
   const [dateFrom,    setDateFrom]    = useState("");
   const [dateTo,      setDateTo]      = useState("");
@@ -2188,6 +2191,20 @@ export default function AdminLeadsPage() {
     }
   }, []);
 
+  // Last-call-outcome filter: the company's active outcomes + any outcome found on leads.
+  const outcomeOptions = useMemo(() => {
+    const fromCust = (getCustomization()?.outcomes || []).filter((o) => o && o.key && o.active !== false)
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map((o) => o.key);
+    return [...new Set([...fromCust, ...allLeads.map((l) => l.lastOutcome).filter(Boolean)])];
+  }, [allLeads]);
+  // Customize CRM → Lead Filters (custom fields marked "Use as filter"): dropdown options, or values found on leads.
+  const customFilterDefs = useMemo(() => activeCustomFields().filter((f) => f.filterable).slice(0, 6).map((f) => {
+    const opts = (f.type === "select" || f.type === "multiselect") && Array.isArray(f.options) && f.options.length
+      ? f.options
+      : [...new Set(allLeads.flatMap((l) => { const v = l.customFields?.[f.key]; return Array.isArray(v) ? v : (v ? [v] : []); }).map(String))].sort();
+    return { key: f.key, label: f.label, values: opts };
+  }).filter((f) => f.values.length), [allLeads]);
+
   const uniqueSources = useMemo(() =>
     [...new Set(allLeads.map(l => l.source).filter(s => s && s !== "—"))],
   [allLeads]);
@@ -2231,12 +2248,18 @@ export default function AdminLeadsPage() {
 
       const matchLang   = !filterLang ? true : (filterLang === "none" ? !l.language : l.language === filterLang);
       const matchProposal = filterProposal === "All" || (filterProposal === "sent" ? l.proposalSent : !l.proposalSent);
+      const matchOutcome  = filterOutcome === "All" || (filterOutcome === "none" ? !l.lastOutcome : l.lastOutcome === filterOutcome);
+      const matchCustom   = Object.entries(filterCustom).every(([k, want]) => {
+        if (!want || want === "All") return true;
+        const have = l.customFields?.[k];
+        return Array.isArray(have) ? have.map(String).includes(want) : String(have ?? "") === want;
+      });
 
       let matchDate = true;
       if (dateFrom) matchDate = matchDate && new Date(l._raw_date) >= new Date(dateFrom);
       if (dateTo)   matchDate = matchDate && new Date(l._raw_date) <= new Date(dateTo + "T23:59:59");
 
-      return matchSearch && matchSt && matchAgent && matchSrc && matchTemp && matchDate && matchProject && matchLang && matchProposal;
+      return matchSearch && matchSt && matchAgent && matchSrc && matchTemp && matchDate && matchProject && matchLang && matchProposal && matchOutcome && matchCustom;
     });
     return res.slice().sort((a, b) => {
       if (sortBy === "date_desc") return new Date(b._raw_date || 0) - new Date(a._raw_date || 0);
@@ -2245,7 +2268,7 @@ export default function AdminLeadsPage() {
       if (sortBy === "status")    return a.status.localeCompare(b.status);
       return 0;
     });
-  }, [allLeads, search, filterSt, filterAgent, filterSrc, filterTemp, dateFrom, dateTo, sortBy, filterProject, filterLang, filterProposal]);
+  }, [allLeads, search, filterSt, filterAgent, filterSrc, filterTemp, dateFrom, dateTo, sortBy, filterProject, filterLang, filterProposal, filterOutcome, filterCustom]);
   const proposalCount = useMemo(() => allLeads.filter((l) => l.proposalSent).length, [allLeads]);
 
   const totalPages = Math.ceil(displayed.length / PER_PAGE);
@@ -2276,7 +2299,7 @@ export default function AdminLeadsPage() {
 
   const clearFilters = () => {
     setSearch(""); setFilterSt("All"); setFilterAgent("All"); setFilterSrc("All");
-    setFilterTemp("All"); setFilterProject("All"); setFilterLang(""); setFilterProposal("All"); setDateFrom(""); setDateTo(""); setPage(1);
+    setFilterTemp("All"); setFilterProject("All"); setFilterLang(""); setFilterProposal("All"); setFilterOutcome("All"); setFilterCustom({}); setDateFrom(""); setDateTo(""); setPage(1);
     scrollPageTop();
     setShowMoreFilters(false);
   };
@@ -2456,6 +2479,21 @@ export default function AdminLeadsPage() {
             {activeTemperatures().map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
           </select>
 
+          {/* Last call outcome */}
+          <select value={filterOutcome} onChange={e => { setFilterOutcome(e.target.value); setPage(1); }} className={INP} title="Filter by the last call outcome">
+            <option value="All">All outcomes</option>
+            {outcomeOptions.map(o => <option key={o} value={o}>{outcomeLabel(o)}</option>)}
+            <option value="none">Not called yet</option>
+          </select>
+
+          {/* Customize CRM → Lead Filters */}
+          {customFilterDefs.map(cf => (
+            <select key={cf.key} value={filterCustom[cf.key] || "All"} onChange={e => { const v = e.target.value; setFilterCustom(p => ({ ...p, [cf.key]: v })); setPage(1); }} className={INP} title={`Filter by ${cf.label}`}>
+              <option value="All">All {cf.label.toLowerCase()}</option>
+              {cf.values.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          ))}
+
           {/* Proposal — always visible */}
           <select value={filterProposal} onChange={e => { setFilterProposal(e.target.value); setPage(1); }} className={INP} title="Filter by whether a proposal was sent">
             <option value="All">All proposals</option>
@@ -2508,7 +2546,7 @@ export default function AdminLeadsPage() {
           </button>
 
           {/* Clear button */}
-          {(search || filterSt !== "All" || filterAgent !== "All" || filterSrc !== "All" || filterTemp !== "All" || filterProject !== "All" || filterProposal !== "All" || dateFrom || dateTo) && (
+          {(search || filterSt !== "All" || filterAgent !== "All" || filterSrc !== "All" || filterTemp !== "All" || filterProject !== "All" || filterProposal !== "All" || filterOutcome !== "All" || Object.values(filterCustom).some((v) => v && v !== "All") || dateFrom || dateTo) && (
             <button onClick={clearFilters}
               className="px-3 py-2 rounded-xl border border-red-200 dark:border-red-800 text-red-500 text-[14px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition">
               <span className="flex items-center gap-1"><X className="w-3 h-3" /> Clear</span>

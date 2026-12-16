@@ -36,6 +36,9 @@ export function applyLeadFilters(leads, f = {}, now = new Date()) {
     if (f.temp && l.temperature !== f.temp) return false;
     if (f.industry && String(l.industry || '') !== f.industry) return false;
     if (f.source && String(l.source || '') !== f.source) return false;
+    if (f.outcome) {                                   // last call outcome (or never called)
+      if (f.outcome === 'Not called yet' ? !!l.lastOutcome : l.lastOutcome !== f.outcome) return false;
+    }
     if (f.custom) {
       for (const [key, want] of Object.entries(f.custom)) {
         if (!want) continue;
@@ -67,4 +70,4 @@ export function sortLeads(leads, sort = 'recent') {
 }
 
 /** How many filters are switched on (for the badge on the Filter button). */
-export const activeFilterCount = (f = {}) => ['temp', 'industry', 'source'].filter((k) => f[k]).length + (f.date && f.date !== 'all' ? 1 : 0) + (f.status && f.status !== 'All' ? 1 : 0);
+export const activeFilterCount = (f = {}) => ['temp', 'industry', 'source', 'outcome'].filter((k) => f[k]).length + (f.date && f.date !== 'all' ? 1 : 0) + (f.status && f.status !== 'All' ? 1 : 0);
